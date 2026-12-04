@@ -39,6 +39,68 @@ class TestGetTrainingPlan:
         result = get_training_plan(date="2026-12-25")
         assert result["has_workout"] is False
 
+    def test_pace_zone_mps_conversion_and_hr_targets_and_schedule_id(self, mock_get_client) -> None:
+        mock_get_client.get_scheduled_workouts.return_value = {
+            "calendarItems": [
+                {
+                    "id": 1844464288,
+                    "date": "2026-12-04",
+                    "itemType": "workout",
+                    "workoutId": 1765464531,
+                }
+            ]
+        }
+        mock_get_client.get_workout_by_id.return_value = {
+            "workoutId": 1765464531,
+            "workoutName": "Mixed Zones",
+            "sportType": {"sportTypeKey": "running"},
+            "workoutSegments": [
+                {
+                    "workoutSteps": [
+                        {
+                            "stepOrder": 1,
+                            "targetType": {"workoutTargetTypeKey": "pace.zone"},
+                            "targetValueOne": 3.226,
+                            "targetValueTwo": 3.03,
+                        },
+                        {
+                            "stepOrder": 2,
+                            "targetType": {"workoutTargetTypeKey": "heart.rate.zone"},
+                            "targetValueOne": 60.0,
+                            "targetValueTwo": 138.0,
+                        },
+                        {
+                            "stepOrder": 3,
+                            "targetType": {"workoutTargetTypeKey": "heart.rate.zone"},
+                            "zoneNumber": 2,
+                        },
+                    ]
+                }
+            ],
+        }
+
+        result = get_training_plan(date="2026-12-04")
+        assert result["schedule_id"] == 1844464288
+        steps = result["target"]["steps"]
+        assert steps[0] == {
+            "step": 1,
+            "type": "pace.zone",
+            "min": 3.03,
+            "max": 3.226,
+            "unit": "m/s",
+            "pace_min": "5:10",
+            "pace_max": "5:30",
+        }
+        assert steps[1] == {
+            "step": 2,
+            "type": "heart.rate.zone",
+            "min": 60.0,
+            "max": 138.0,
+            "unit": "bpm",
+        }
+        assert steps[2]["zone"] == 2
+        assert steps[2]["unit"] == "zone"
+
 
 class TestGetTrainingStatus:
     def test_returns_status(self) -> None:

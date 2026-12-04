@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 from garmin_mcp_lite.tools.workouts import (
     _pace_to_speed,
+    delete_workout,
     schedule_cycling_workout,
     schedule_running_workout,
 )
@@ -145,6 +146,86 @@ class TestScheduleRunningWorkout:
         res = schedule_running_workout(name="Run", date="2026-11-10", steady_km=5.0)
         assert "error" in res
         assert "schedule endpoint 500" in res["error"]
+
+    def test_steady_min_with_hr_max_and_hr_zone(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1005}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2005}
+
+        res = schedule_running_workout(
+            name="R Recovery 30min",
+            date="2026-12-04",
+            steady_min=30.0,
+            hr_max=128,
+        )
+        assert res["ok"] is True
+        steps = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"]
+        assert steps[0]["endCondition"]["conditionTypeKey"] == "time"
+        assert steps[0]["endConditionValue"] == 1800.0
+        assert steps[0]["targetType"]["workoutTargetTypeKey"] == "heart.rate.zone"
+        assert steps[0]["targetValueOne"] == 60.0
+        assert steps[0]["targetValueTwo"] == 128.0
+
+        res_zone = schedule_running_workout(
+            name="Z2 Timed Warmup Cooldown",
+            date="2026-12-05",
+            warmup_min=10.0,
+            warmup_hr_zone=2,
+            intervals=[
+                {"distance_km": 2.5, "pace_min": "4:28", "pace_max": "4:32"},
+                {"distance_km": 0.6, "hr_min": 115, "hr_max": 135, "step_type": "recovery"},
+                {"duration_min": 5.0, "hr_min": 140},
+            ],
+            cooldown_min=5.0,
+            cooldown_hr_min=105,
+            cooldown_hr_max=130,
+        )
+        assert res_zone["ok"] is True
+        steps_z = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"]
+        assert len(steps_z) == 5
+        assert steps_z[0]["zoneNumber"] == 2
+        assert steps_z[1]["targetType"]["workoutTargetTypeKey"] == "pace.zone"
+        assert steps_z[2]["targetValueOne"] == 115.0
+        assert steps_z[2]["targetValueTwo"] == 135.0
+        assert steps_z[3]["targetValueOne"] == 140.0
+        assert steps_z[3]["targetValueTwo"] == 200.0
+        assert steps_z[4]["targetValueOne"] == 105.0
+        assert steps_z[4]["targetValueTwo"] == 130.0
+
+
+class TestDeleteWorkout:
+    def test_delete_both_schedule_and_workout(self, mock_get_client: MagicMock) -> None:
+        res = delete_workout(workout_id=1765464531, schedule_id=1844464288)
+        assert res == {
+            "ok": True,
+            "workout_id": 1765464531,
+            "schedule_id": 1844464288,
+            "unscheduled": True,
+            "deleted": True,
+        }
+        mock_get_client.unschedule_workout.assert_called_once_with(1844464288)
+        mock_get_client.delete_workout.assert_called_once_with(1765464531)
+
+    def test_unschedule_only_or_delete_only(self, mock_get_client: MagicMock) -> None:
+        res_sched = delete_workout(schedule_id="1844464288")
+        assert res_sched["unscheduled"] is True
+        assert res_sched["deleted"] is False
+        mock_get_client.delete_workout.assert_not_called()
+
+        res_tpl = delete_workout(workout_id="1765464531")
+        assert res_tpl["unscheduled"] is False
+        assert res_tpl["deleted"] is True
+
+    def test_delete_workout_validation_errors(self) -> None:
+        assert "error" in delete_workout()
+        assert "Invalid workout_id" in delete_workout(workout_id="abc")["error"]
+        assert "Invalid workout_id" in delete_workout(workout_id=0)["error"]
+        assert "Invalid schedule_id" in delete_workout(schedule_id=-1)["error"]
+
+    def test_delete_workout_exception(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.delete_workout.side_effect = RuntimeError("delete failed")
+        res = delete_workout(workout_id=12345)
+        assert "error" in res
+        assert "delete failed" in res["error"]
 
 
 class TestScheduleCyclingWorkout:

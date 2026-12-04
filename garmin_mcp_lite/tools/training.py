@@ -66,6 +66,8 @@ def get_training_plan(date: str | None = None) -> dict:
                         detail["workoutName"] = item.get("title")
                     if "sportType" not in detail and item.get("sportTypeKey"):
                         detail["sportType"] = {"sportTypeKey": item.get("sportTypeKey")}
+                    if "scheduleId" not in detail and item.get("id") is not None:
+                        detail["scheduleId"] = item.get("id")
                     day_workouts.append(detail)
                 else:
                     day_workouts.append(item)
@@ -95,6 +97,7 @@ def get_training_plan(date: str | None = None) -> dict:
         "date": date,
         "has_workout": True,
         "workout_id": workout.get("workoutId"),
+        "schedule_id": workout.get("scheduleId") or workout.get("id"),
         "name": workout.get("workoutName") or workout.get("title"),
         "sport": sport,
         "description": workout.get("description"),
@@ -452,6 +455,13 @@ def _iter_workout_steps(steps: list[Any]):
         yield from _iter_workout_steps(as_list(step.get("workoutSteps")))
 
 
+def _speed_to_pace(speed_mps: float) -> str:
+    """Convert positive speed in m/s to 'M:SS' min/km pace string."""
+    total_sec = round(1000.0 / speed_mps)
+    minutes, seconds = divmod(total_sec, 60)
+    return f"{minutes}:{seconds:02d}"
+
+
 def _extract_target(workout: dict) -> dict:
     """Extract pace/heart-rate zone targets from a workout structure."""
     # Newer Garmin responses nest the steps under workoutSegments; older
@@ -471,14 +481,44 @@ def _extract_target(workout: dict) -> dict:
     for step in steps:
         target = as_dict(step.get("targetType"))
         if target:
-            targets.append({
+            t_key = target.get("workoutTargetTypeKey")
+            v1 = target.get("targetValue") or target.get("targetValueOne") or step.get("targetValue") or step.get("targetValueOne")
+            v2 = target.get("targetValueHigh") or target.get("targetValueTwo") or step.get("targetValueHigh") or step.get("targetValueTwo")
+            unit = target.get("targetValueUnit") or step.get("targetValueUnit")
+            entry: dict[str, Any] = {
                 "step": step.get("stepOrder"),
-                "type": target.get("workoutTargetTypeKey"),
-                # Live payloads keep the values beside targetType; older
-                # fixtures/serializers nest them inside it. Support both.
-                "min": target.get("targetValue") or target.get("targetValueOne") or step.get("targetValue") or step.get("targetValueOne"),
-                "max": target.get("targetValueHigh") or target.get("targetValueTwo") or step.get("targetValueHigh") or step.get("targetValueTwo"),
-                "unit": target.get("targetValueUnit") or step.get("targetValueUnit"),
-            })
+                "type": t_key,
+                "min": v1,
+                "max": v2,
+                "unit": unit,
+            }
+            if (
+                t_key == "pace.zone"
+                and unit is None
+                and isinstance(v1, (int, float))
+                and not isinstance(v1, bool)
+                and isinstance(v2, (int, float))
+                and not isinstance(v2, bool)
+                and v1 > 0
+                and v2 > 0
+            ):
+                # Garmin stores m/s in targetValueOne (faster) and targetValueTwo (slower).
+                lo_mps = min(float(v1), float(v2))
+                hi_mps = max(float(v1), float(v2))
+                entry["min"] = lo_mps
+                entry["max"] = hi_mps
+                entry["unit"] = "m/s"
+                entry["pace_min"] = _speed_to_pace(hi_mps)
+                entry["pace_max"] = _speed_to_pace(lo_mps)
+            elif t_key == "heart.rate.zone":
+                zone_num = step.get("zoneNumber") or target.get("zoneNumber")
+                if zone_num is not None:
+                    entry["zone"] = zone_num
+                    entry["unit"] = unit or "zone"
+                elif isinstance(v1, (int, float)) and isinstance(v2, (int, float)):
+                    entry["min"] = min(v1, v2)
+                    entry["max"] = max(v1, v2)
+                    entry["unit"] = unit or "bpm"
+            targets.append(entry)
     return {"steps": targets}
 

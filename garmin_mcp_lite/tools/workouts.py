@@ -31,6 +31,49 @@ def _pace_to_speed(pace_str: str | None) -> float | None:
     return None
 
 
+def _hr_bounds(hr_min: int | None, hr_max: int | None) -> tuple[float, float] | None:
+    """Resolve lower/upper bpm bounds for a custom Garmin HR target."""
+    if hr_min is not None and hr_max is not None:
+        return float(min(hr_min, hr_max)), float(max(hr_min, hr_max))
+    if hr_max is not None:
+        return float(min(60, hr_max)), float(hr_max)
+    if hr_min is not None:
+        return float(hr_min), float(max(hr_min, 200))
+    return None
+
+
+def _build_target(
+    pace_min: str | None = None,
+    pace_max: str | None = None,
+    hr_min: int | None = None,
+    hr_max: int | None = None,
+    hr_zone: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build Garmin targetType and target values (pace.zone, heart.rate.zone, or no.target)."""
+    speed_fast = _pace_to_speed(pace_min)
+    speed_slow = _pace_to_speed(pace_max)
+    if speed_fast is not None and speed_slow is not None:
+        return (
+            {"workoutTargetTypeId": 6, "workoutTargetTypeKey": "pace.zone", "displayOrder": 6},
+            {"targetValueOne": max(speed_fast, speed_slow), "targetValueTwo": min(speed_fast, speed_slow)},
+        )
+
+    bounds = _hr_bounds(hr_min, hr_max)
+    if bounds is not None:
+        return (
+            {"workoutTargetTypeId": 4, "workoutTargetTypeKey": "heart.rate.zone", "displayOrder": 4},
+            {"targetValueOne": bounds[0], "targetValueTwo": bounds[1]},
+        )
+
+    if hr_zone is not None and 1 <= int(hr_zone) <= 5:
+        return (
+            {"workoutTargetTypeId": 4, "workoutTargetTypeKey": "heart.rate.zone", "displayOrder": 4},
+            {"zoneNumber": int(hr_zone)},
+        )
+
+    return ({"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target", "displayOrder": 1}, {})
+
+
 def _build_step(
     step_order: int,
     step_type_key: str,
@@ -38,6 +81,9 @@ def _build_step(
     duration_seconds: float | None = None,
     pace_min: str | None = None,
     pace_max: str | None = None,
+    hr_min: int | None = None,
+    hr_max: int | None = None,
+    hr_zone: int | None = None,
     description: str = "",
 ) -> dict[str, Any]:
     """Build a single ExecutableStepDTO for Garmin workout."""
@@ -87,29 +133,28 @@ def _build_step(
         }
         step["endConditionValue"] = 1.0
 
-    # Target: pace zone or no target
-    speed_fast = _pace_to_speed(pace_min)
-    speed_slow = _pace_to_speed(pace_max)
-
-    if speed_fast is not None and speed_slow is not None:
-        # In Garmin pace zones, targetValueOne is faster speed (higher m/s), targetValueTwo is slower
-        v_one = max(speed_fast, speed_slow)
-        v_two = min(speed_fast, speed_slow)
-        step["targetType"] = {
-            "workoutTargetTypeId": 6,
-            "workoutTargetTypeKey": "pace.zone",
-            "displayOrder": 6,
-        }
-        step["targetValueOne"] = v_one
-        step["targetValueTwo"] = v_two
-    else:
-        step["targetType"] = {
-            "workoutTargetTypeId": 1,
-            "workoutTargetTypeKey": "no.target",
-            "displayOrder": 1,
-        }
+    target_type, target_values = _build_target(
+        pace_min=pace_min,
+        pace_max=pace_max,
+        hr_min=hr_min,
+        hr_max=hr_max,
+        hr_zone=hr_zone,
+    )
+    step["targetType"] = target_type
+    step.update(target_values)
 
     return step
+
+
+def _parse_positive_id(raw: int | str, label: str) -> tuple[int | None, str | None]:
+    """Parse a positive numeric ID; returns (parsed_id, error_message)."""
+    try:
+        val = int(raw)
+    except (ValueError, TypeError):
+        return None, f"Invalid {label} '{raw}': expected positive integer"
+    if val <= 0:
+        return None, f"Invalid {label} '{raw}': expected positive integer"
+    return val, None
 
 
 def schedule_running_workout(
@@ -117,34 +162,62 @@ def schedule_running_workout(
     date: str,
     description: str = "",
     steady_km: float | None = None,
+    steady_min: float | None = None,
     pace_min: str | None = None,
     pace_max: str | None = None,
+    hr_min: int | None = None,
+    hr_max: int | None = None,
+    hr_zone: int | None = None,
     warmup_km: float | None = None,
+    warmup_min: float | None = None,
     warmup_pace_min: str | None = None,
     warmup_pace_max: str | None = None,
+    warmup_hr_min: int | None = None,
+    warmup_hr_max: int | None = None,
+    warmup_hr_zone: int | None = None,
     intervals: list[dict[str, Any]] | None = None,
     cooldown_km: float | None = None,
+    cooldown_min: float | None = None,
     cooldown_pace_min: str | None = None,
     cooldown_pace_max: str | None = None,
+    cooldown_hr_min: int | None = None,
+    cooldown_hr_max: int | None = None,
+    cooldown_hr_zone: int | None = None,
 ) -> dict[str, Any]:
     """Create a structured running workout and schedule it to Garmin Connect calendar.
+
+    Supports distance (`steady_km`/`warmup_km`/`cooldown_km`) or time (`steady_min`/`warmup_min`/`cooldown_min`),
+    and pace targets (`pace_min`/`pace_max`) or heart rate targets (`hr_min`/`hr_max` bpm, or `hr_zone` 1..5).
+    When only `hr_max` is provided, `hr_min` defaults to min(60, hr_max) to avoid false low-HR alerts.
 
     Args:
         name: Workout name (e.g. 'W1D2-E有氧跑10K').
         date: Schedule date in YYYY-MM-DD format.
         description: Description of the workout.
         steady_km: Distance in km for a simple steady run (e.g. 10.0).
+        steady_min: Duration in minutes for a time-based steady run (e.g. 30.0).
         pace_min: Faster pace bound (e.g. '5:20').
         pace_max: Slower pace bound (e.g. '5:35').
+        hr_min: Lower heart rate bound in bpm (optional).
+        hr_max: Upper heart rate bound in bpm (optional).
+        hr_zone: Garmin heart rate zone number 1..5 (optional, used if hr_min/hr_max not given).
         warmup_km: Warmup distance in km (optional).
+        warmup_min: Warmup duration in minutes (optional).
         warmup_pace_min: Warmup faster pace bound (optional).
         warmup_pace_max: Warmup slower pace bound (optional).
+        warmup_hr_min: Warmup lower HR bound in bpm (optional).
+        warmup_hr_max: Warmup upper HR bound in bpm (optional).
+        warmup_hr_zone: Warmup HR zone 1..5 (optional).
         intervals: List of interval dicts, each with keys like:
-                   {'distance_km': 6.0, 'pace_min': '4:25', 'pace_max': '4:30', 'description': 'Tempo'}
-                   or {'duration_min': 30.0, ...}.
+                   {'distance_km': 6.0, 'pace_min': '4:28', 'pace_max': '4:32', 'description': 'MP'}
+                   or {'duration_min': 30.0, 'hr_max': 128, 'step_type': 'recovery'}.
         cooldown_km: Cooldown distance in km (optional).
+        cooldown_min: Cooldown duration in minutes (optional).
         cooldown_pace_min: Cooldown faster pace bound (optional).
         cooldown_pace_max: Cooldown slower pace bound (optional).
+        cooldown_hr_min: Cooldown lower HR bound in bpm (optional).
+        cooldown_hr_max: Cooldown upper HR bound in bpm (optional).
+        cooldown_hr_zone: Cooldown HR zone 1..5 (optional).
     """
     if not name or not str(name).strip():
         return {"error": "Workout name must not be blank"}
@@ -155,14 +228,18 @@ def schedule_running_workout(
     order = 1
 
     # 1. Warmup
-    if warmup_km is not None and warmup_km > 0:
+    if (warmup_km is not None and warmup_km > 0) or (warmup_min is not None and warmup_min > 0):
         steps.append(
             _build_step(
                 step_order=order,
                 step_type_key="warmup",
                 distance_km=warmup_km,
+                duration_seconds=float(warmup_min) * 60.0 if warmup_min is not None else None,
                 pace_min=warmup_pace_min,
                 pace_max=warmup_pace_max,
+                hr_min=warmup_hr_min,
+                hr_max=warmup_hr_max,
+                hr_zone=warmup_hr_zone,
                 description="慢跑热身",
             )
         )
@@ -176,8 +253,14 @@ def schedule_running_workout(
             dist = item.get("distance_km")
             dur_min = item.get("duration_min")
             dur_sec = float(dur_min) * 60.0 if dur_min is not None else None
-            p_min = item.get("pace_min") or pace_min
-            p_max = item.get("pace_max") or pace_max
+            has_item_target = any(
+                item.get(k) is not None for k in ("pace_min", "pace_max", "hr_min", "hr_max", "hr_zone")
+            )
+            p_min = item.get("pace_min") if has_item_target else pace_min
+            p_max = item.get("pace_max") if has_item_target else pace_max
+            h_min = item.get("hr_min") if has_item_target else hr_min
+            h_max = item.get("hr_max") if has_item_target else hr_max
+            h_zone = item.get("hr_zone") if has_item_target else hr_zone
             desc = item.get("description", "")
             step_type = item.get("step_type", "interval")
             steps.append(
@@ -188,39 +271,50 @@ def schedule_running_workout(
                     duration_seconds=dur_sec,
                     pace_min=p_min,
                     pace_max=p_max,
+                    hr_min=h_min,
+                    hr_max=h_max,
+                    hr_zone=h_zone,
                     description=desc,
                 )
             )
             order += 1
-    elif steady_km is not None and steady_km > 0:
+    elif (steady_km is not None and steady_km > 0) or (steady_min is not None and steady_min > 0):
         steps.append(
             _build_step(
                 step_order=order,
                 step_type_key="interval",
                 distance_km=steady_km,
+                duration_seconds=float(steady_min) * 60.0 if steady_min is not None else None,
                 pace_min=pace_min,
                 pace_max=pace_max,
+                hr_min=hr_min,
+                hr_max=hr_max,
+                hr_zone=hr_zone,
                 description="匀速跑步",
             )
         )
         order += 1
 
     # 3. Cooldown
-    if cooldown_km is not None and cooldown_km > 0:
+    if (cooldown_km is not None and cooldown_km > 0) or (cooldown_min is not None and cooldown_min > 0):
         steps.append(
             _build_step(
                 step_order=order,
                 step_type_key="cooldown",
                 distance_km=cooldown_km,
+                duration_seconds=float(cooldown_min) * 60.0 if cooldown_min is not None else None,
                 pace_min=cooldown_pace_min,
                 pace_max=cooldown_pace_max,
+                hr_min=cooldown_hr_min,
+                hr_max=cooldown_hr_max,
+                hr_zone=cooldown_hr_zone,
                 description="慢跑冷身",
             )
         )
         order += 1
 
     if not steps:
-        return {"error": "Workout must contain at least one step (specify steady_km, intervals, or warmup/cooldown)"}
+        return {"error": "Workout must contain at least one step (specify steady_km, steady_min, intervals, or warmup/cooldown)"}
 
     workout_payload: dict[str, Any] = {
         "workoutName": str(name).strip(),
@@ -255,6 +349,49 @@ def schedule_running_workout(
         }
     except Exception as e:
         return {"error": f"Failed to schedule workout: {e}"}
+
+
+def delete_workout(
+    workout_id: int | str | None = None,
+    schedule_id: int | str | None = None,
+) -> dict[str, Any]:
+    """Unschedule and/or delete a workout from Garmin Connect.
+
+    Provide `schedule_id` (calendar item id) to remove it from the calendar,
+    `workout_id` to delete the workout template from the library, or both.
+
+    Args:
+        workout_id: Workout template ID (from garmin_training_plan or schedule response).
+        schedule_id: Calendar schedule ID (from garmin_training_plan or schedule response).
+    """
+    wid: int | None = None
+    sid: int | None = None
+    if workout_id is not None:
+        wid, err = _parse_positive_id(workout_id, "workout_id")
+        if err:
+            return {"error": err}
+    if schedule_id is not None:
+        sid, err = _parse_positive_id(schedule_id, "schedule_id")
+        if err:
+            return {"error": err}
+    if wid is None and sid is None:
+        return {"error": "Provide at least one of workout_id or schedule_id"}
+
+    client = get_client()
+    try:
+        if sid is not None:
+            client.unschedule_workout(sid)
+        if wid is not None:
+            client.delete_workout(wid)
+        return {
+            "ok": True,
+            "workout_id": wid,
+            "schedule_id": sid,
+            "unscheduled": sid is not None,
+            "deleted": wid is not None,
+        }
+    except Exception as e:
+        return {"error": f"Failed to delete workout: {e}"}
 
 def _build_cycling_step(
     step_order: int,
