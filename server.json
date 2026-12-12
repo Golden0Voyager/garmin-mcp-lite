@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Golden0Voyager/garmin-mcp-lite",
+  "title": "Garmin MCP Lite",
+  "description": "Garmin Connect MCP for endurance athletes: activities, health metrics, and training insights.",
+  "version": "0.1.10",
+  "repository": {
+    "url": "https://github.com/Golden0Voyager/garmin-mcp-lite",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "garmin-mcp-lite",
+      "version": "0.1.10",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GARMIN_EMAIL",
+          "description": "Garmin Connect account email",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "GARMIN_PASSWORD",
+          "description": "Garmin Connect account password",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "GARMIN_TOKEN_DIR",
+          "description": "Directory where Garmin OAuth tokens are stored (optional)",
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

@@ -509,6 +509,17 @@ python test_e2e.py
 ### 0.1.4
 - 限制 `mcp<2.0`，避免 `uvx` / `pip` 这类忽略锁文件的安装方式解析到 `mcp` 2.x。
 
+## 🔗 Glama 评分与在线测试
+
+[![Golden0Voyager/garmin-mcp-lite MCP server](https://glama.ai/mcp/servers/Golden0Voyager/garmin-mcp-lite/badges/score.svg)](https://glama.ai/mcp/servers/Golden0Voyager/garmin-mcp-lite)
+
+在 Glama 列表页可以：
+
+- 浏览本服务器提供的工具与质量评分；
+- 通过 [MCP Inspector](https://glama.ai/mcp/inspector) 在线测试工具调用（需要 Garmin 凭据的工具需配置你自己的环境变量，本项目不内置任何凭据）。
+
+---
+
 ## 许可证
 
 [MIT](LICENSE) © 2026 Haining Yu

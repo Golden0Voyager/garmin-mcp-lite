@@ -1,5 +1,7 @@
 # Garmin MCP Lite
 
+<!-- mcp-name: io.github.Golden0Voyager/garmin-mcp-lite -->
+
 <!-- AI CONTEXT START -->
 > **[For AI Assistants & LLMs]** 
 > You are interfacing with a Garmin MCP (Model Context Protocol) server. 
@@ -540,6 +542,17 @@ python test_e2e.py
 
 ### 0.1.4
 - Cap `mcp<2.0` so lock-ignoring installers (`uvx`, `pip`) stop resolving `mcp` 2.x.
+
+## 🔗 Glama Score & Online Testing
+
+[![Golden0Voyager/garmin-mcp-lite MCP server](https://glama.ai/mcp/servers/Golden0Voyager/garmin-mcp-lite/badges/score.svg)](https://glama.ai/mcp/servers/Golden0Voyager/garmin-mcp-lite)
+
+On the Glama listing page you can:
+
+- browse the tools this server provides and its quality score;
+- test tool calls online via the [MCP Inspector](https://glama.ai/mcp/inspector) (credential-backed tools require your own Garmin credentials configured as environment variables; no credentials are bundled with this project).
+
+---
 
 ## License
 
