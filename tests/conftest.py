@@ -52,6 +52,7 @@ def _build_fake() -> MagicMock:
     # The account clock the date defaults are cut from. The tests compute their
     # expected dates with datetime.now(), so this keeps them equivalent.
     fake.today.return_value = datetime.now().date()
+    fake.now.return_value = datetime.now()
 
     # -- activities --
     fake.get_activities_by_date.return_value = [
