@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
@@ -66,7 +66,7 @@ def get_events() -> dict:
     except Exception as e:
         return {"error": str(e)}
 
-    today = datetime.now().date()
+    today = client.today()
     upcoming: list[tuple[date | None, dict]] = []
     for event in events or []:
         event_day = _event_day(event.get("date"))
