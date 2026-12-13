@@ -2,12 +2,12 @@ from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import (
+    account_days_ago,
+    account_today,
     activity_type_key,
     as_dict,
     as_list,
-    days_ago_str,
     summarize_activity,
-    today_str,
 )
 
 
@@ -67,9 +67,9 @@ def list_activities(
     client = get_client()
 
     if not end_date:
-        end_date = today_str()
+        end_date = account_today(client)
     if not start_date:
-        start_date = days_ago_str(7)
+        start_date = account_days_ago(client, 7)
     limit = max(1, limit)
 
     activities = client.get_activities_by_date(start_date, end_date) or []
