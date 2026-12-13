@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Literal
 
 from garmin_mcp_lite.client import get_client
@@ -16,7 +16,7 @@ def get_weekly_stats(
     client = get_client()
 
     days = {"week": 7, "month": 30, "year": 365}[period]
-    end = datetime.now()
+    end = client.today()
     start = end - timedelta(days=days)
 
     activities = client.get_activities_by_date(
