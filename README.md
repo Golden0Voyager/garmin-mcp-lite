@@ -415,7 +415,7 @@ python test_e2e.py
 
 ## Changelog
 
-### Unreleased
+### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
 - `garmin_health`: sleep now includes full stage breakdown, score components, sleep window, overnight SpO2/respiration/stress/HRV, restless moments, and body-battery change; new `lifestyle` metric reports daily-log completion counts and tracked items.
 - `garmin_training_status`: training readiness now includes level, feedback, per-factor percentages, and a 7-day history; load balance includes 4-week target ranges; acute load gains ACWR ratio/min/max; adds fitness age with its components.
