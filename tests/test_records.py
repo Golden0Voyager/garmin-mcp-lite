@@ -66,8 +66,8 @@ class TestFastestSplits:
         del mock_get_client.get_fastest_splits
         mock_get_client.connectapi.side_effect = None
         mock_get_client.connectapi.return_value = rows
-        monkeypatch.setattr("garmin_mcp_lite.tools.records.today_str", lambda: "2026-06-18")
-        monkeypatch.setattr("garmin_mcp_lite.tools.records.days_ago_str", lambda days: "2026-03-20")
+        monkeypatch.setattr("garmin_mcp_lite.tools.records.account_today", lambda client: "2026-06-18")
+        monkeypatch.setattr("garmin_mcp_lite.tools.records.account_days_ago", lambda client, days: "2026-03-20")
 
         result = get_fastest_splits(period="90d", per_distance=2)
 
