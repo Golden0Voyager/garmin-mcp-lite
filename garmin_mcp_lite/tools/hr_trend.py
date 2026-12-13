@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
@@ -63,7 +63,7 @@ def get_hr_trend(
 
     period_days = {"7d": 7, "30d": 30, "90d": 90}
     days = period_days.get(period, 7)
-    end = datetime.now()
+    end = client.today()
     start = end - timedelta(days=days - 1)
     start_str = start.strftime("%Y-%m-%d")
     end_str = end.strftime("%Y-%m-%d")
