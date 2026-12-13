@@ -408,13 +408,14 @@ python test_e2e.py
 
 ## 变更记录
 
-### 未发布
+### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
 - `garmin_health`：睡眠补充分期明细、评分因子、睡眠窗口、夜间 SpO2/呼吸/压力/HRV、翻身次数与身体电量变化；新增 `lifestyle` 指标，返回生活日志完成情况与追踪条目。
 - `garmin_training_status`：训练准备度补充等级、反馈、各因子百分比与 7 天历史；负荷平衡补充四周目标区间；急性负荷补充 ACWR 比值与上下限；新增体能年龄及其构成因子。
 - `garmin_hr_trend`：静息心率改为一次批量请求（保留 6 路逐日扫描作为回退），并返回完整按日期升序的 `series`。
 - `garmin_activity_detail`：默认返回训练负荷与有氧/无氧训练效果；`fields` 新增 `"weather"`、`"gear"`、`"typedSplits"`。
 - 修复：睡眠分期分钟数此前按数值大小猜测单位，21 分钟的清醒时长会被误报为 1260 分钟；现在秒字段一律除以 60。
+- 修复：`garmin_status` 返回裸的 `ready`，其含义只是“Garmin 登录已就位”，只读返回值的 agent 可能误当成“两个登录都已就位”。该字段改名为 `garmin_ready`，名字即标明所属侧；缺少小米 token 仍以 `xiaomi.ok == false` 呈现，仅令 `garmin_sync_weight` 不可用。
 
 ### 0.1.10
 - 新增：`garmin_schedule_running_workout` —— 写入结构化跑步课表（支持匀速跑、热身、间歇节奏段、冷身及阶段配速区间）并排入 Garmin 日历。

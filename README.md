@@ -415,13 +415,18 @@ python test_e2e.py
 
 ## Changelog
 
-### Unreleased
+### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
 - `garmin_health`: sleep now includes full stage breakdown, score components, sleep window, overnight SpO2/respiration/stress/HRV, restless moments, and body-battery change; new `lifestyle` metric reports daily-log completion counts and tracked items.
 - `garmin_training_status`: training readiness now includes level, feedback, per-factor percentages, and a 7-day history; load balance includes 4-week target ranges; acute load gains ACWR ratio/min/max; adds fitness age with its components.
 - `garmin_hr_trend`: resting HR now comes from one bulk request instead of a per-day scan (6-worker scan kept as fallback), and returns the full chronological `series`.
 - `garmin_activity_detail`: training load and aerobic/anaerobic training effect are now returned by default; optional `fields` gain `"weather"`, `"gear"`, and `"typedSplits"`.
 - Fix: sleep stage minutes were guessed from magnitude, so a 21-minute awake period reported as 1260 minutes. Seconds fields are now divided explicitly.
+- Fix: `garmin_status` returned a bare `ready` that only meant "the Garmin login is
+  in place", which an agent reading the payload alone could take as "both logins
+  are in place". The flag is now `garmin_ready`, naming the side it describes; a
+  missing Xiaomi token stays `xiaomi.ok == false` and only makes
+  `garmin_sync_weight` unavailable.
 
 ### 0.1.10
 - New: `garmin_schedule_running_workout` — write and schedule structured running workouts (steady, warmup, intervals, cooldown with pace zones) to your Garmin calendar.

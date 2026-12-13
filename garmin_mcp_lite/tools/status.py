@@ -12,14 +12,16 @@ def get_status() -> dict:
     wrong (`detail`), and the exact command to run next (`next`, null when
     nothing is needed).
 
-    `ready` reflects the Garmin side only — a missing Xiaomi token is normal
-    when the user has no Xiaomi scale and does not limit any tool except
-    `garmin_sync_weight`.
+    There is no bare `ready`: the Garmin flag is named `garmin_ready` because
+    the Garmin token is the only one that gates the other tools. A missing
+    Xiaomi token is a normal configuration for anyone without the scale — it is
+    reported as `xiaomi.ok == false` and only makes `garmin_sync_weight`
+    unavailable, so it is not an incomplete setup.
     """
     garmin = probe_garmin()
     xiaomi = probe_xiaomi()
     return {
         "garmin": garmin,
         "xiaomi": xiaomi,
-        "ready": bool(garmin["ok"]),
+        "garmin_ready": bool(garmin["ok"]),
     }

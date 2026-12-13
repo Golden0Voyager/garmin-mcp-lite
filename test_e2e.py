@@ -262,7 +262,7 @@ def check_status() -> None:
     garmin, xiaomi = result["garmin"], result["xiaomi"]
     print(f"  Garmin: {'ok (' + garmin['account'] + ')' if garmin['ok'] else garmin['detail']}")
     print(f"  Mi Fitness: {'ok' if xiaomi['ok'] else '未配置/已失效（仅 garmin_sync_weight 需要）'}")
-    assert result["ready"], "Garmin token 不可用，请先运行 garmin-mcp-lite-login"
+    assert result["garmin_ready"], "Garmin token 不可用，请先运行 garmin-mcp-lite-login"
 
 
 _STEPS = [
