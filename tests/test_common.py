@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import date
+from unittest.mock import MagicMock
+
 from garmin_mcp_lite.tools._common import (
+    account_days_ago,
+    account_today,
     activity_local_date,
     activity_type_key,
     as_dict,
     as_list,
-    days_ago_str,
     format_duration,
     format_pace,
     get_first,
+    local_today,
     pace_from_speed,
     summarize_activity,
-    today_str,
 )
 
 
@@ -43,21 +47,26 @@ class TestAsList:
 
 
 
-class TestTodayStr:
+class TestAccountDate:
+    def test_reads_the_account_clock_not_the_machine_clock(self) -> None:
+        clock = MagicMock()
+        clock.today.return_value = date(2026, 11, 8)
+        assert account_today(clock) == "2026-11-08"
+
+    def test_days_ago_counts_back_from_the_account_day(self) -> None:
+        clock = MagicMock()
+        clock.today.return_value = date(2026, 11, 8)
+        assert account_days_ago(clock, 7) == "2026-11-01"
+
+
+class TestLocalToday:
     def test_returns_iso_format(self) -> None:
-        val = today_str()
+        val = local_today()
         parts = val.split("-")
         assert len(parts) == 3
         assert len(parts[0]) == 4
         assert len(parts[1]) == 2
         assert len(parts[2]) == 2
-
-
-class TestDaysAgoStr:
-    def test_returns_past_date(self) -> None:
-        val = days_ago_str(7)
-        parts = val.split("-")
-        assert len(parts) == 3
 
 
 class TestGetFirst:
