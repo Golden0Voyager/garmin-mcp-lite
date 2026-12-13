@@ -10,6 +10,7 @@ import pytest
 def edge_client() -> MagicMock:
     """Mock client with edge-case return values for uncovered branches."""
     fake = MagicMock()
+    fake.today.return_value = datetime.now().date()
 
     # For challenges with time-based unit (unit_id=7).
     # challenges.get_challenges() keeps a badge challenge only when
