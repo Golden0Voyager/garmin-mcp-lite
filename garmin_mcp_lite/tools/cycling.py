@@ -4,7 +4,7 @@ from contextlib import suppress
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import as_dict, as_list, today_str
+from garmin_mcp_lite.tools._common import account_today, as_dict, as_list
 
 
 def _is_cycling_activity(act: dict[str, Any]) -> bool:
@@ -82,7 +82,7 @@ def get_cycling_power(activity_id: int | None = None, limit: int = 5) -> dict[st
                 ftp_info["ftp_date"] = str(ftp_resp.get("calendarDate") or "")[:10] or None
 
                 with suppress(Exception):
-                    summary = client.get_user_summary(today_str())
+                    summary = client.get_user_summary(account_today(client))
                     weight_kg = None
                     if isinstance(summary, dict) and summary.get("weight"):
                         weight_kg = float(summary["weight"]) / 1000.0 if float(summary["weight"]) > 500 else float(summary["weight"])
