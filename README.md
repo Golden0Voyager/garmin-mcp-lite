@@ -420,6 +420,15 @@ python test_e2e.py
   Garmin keys overnight HRV by the account's day. A host in another timezone
   therefore returned the neighbouring night — off by one across the date line.
   The default is now `client.today()`, the timezone on the Garmin profile.
+- Fix: every other tool that defaults a date drew "today" from the machine's
+  clock, while Garmin keys its daily payloads by the account's timezone. On a
+  host in another zone those returned the neighbouring day, and the window tools
+  (`garmin_activities`, `garmin_body_composition`, `garmin_fastest_splits`,
+  `garmin_sync_weight`, `garmin_sync_healthkit`) dropped the current day
+  outright. `today_str` / `days_ago_str` are replaced by `account_today` /
+  `account_days_ago`, which take the client, so no call site can pick the machine
+  clock by default; `local_today` is the explicit exception for the ledger file,
+  which is named by the day the user is living in.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
