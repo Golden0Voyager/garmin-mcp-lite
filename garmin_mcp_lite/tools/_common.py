@@ -1,15 +1,41 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import date, datetime, timedelta
+from typing import Any, Protocol
 
 
-def today_str() -> str:
+class AccountClock(Protocol):
+    """The one thing a Garmin client must provide to cut a day correctly."""
+
+    def today(self) -> date: ...
+
+
+def account_today(client: AccountClock) -> str:
+    """Today's calendar date in the Garmin account's timezone.
+
+    Garmin keys its daily payloads — HRV, health, body composition, activity
+    windows — by the account's local day, taken from the profile timezone, not
+    from the timezone of the machine running this server. A host in another
+    zone asking for its own "today" silently gets the neighbouring day.
+
+    `local_today` is the deliberate exception: an artifact that belongs to the
+    host rather than to Garmin.
+    """
+    return client.today().isoformat()
+
+
+def account_days_ago(client: AccountClock, days: int) -> str:
+    """`days` before today, counted in the Garmin account's timezone."""
+    return (client.today() - timedelta(days=days)).isoformat()
+
+
+def local_today() -> str:
+    """Today's date on this machine — only for artifacts that are local by design.
+
+    The ledger file is named by the day the user is living in, not by the day
+    their Garmin account is in, so it uses this and not `account_today`.
+    """
     return datetime.now().strftime("%Y-%m-%d")
-
-
-def days_ago_str(days: int) -> str:
-    return (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
 
 def as_dict(value: Any) -> dict[str, Any]:
