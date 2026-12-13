@@ -1,10 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from datetime import datetime, timedelta
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import (
+    account_days_ago,
     account_today,
     activity_local_date,
     as_dict,
@@ -138,7 +138,7 @@ def get_training_status() -> dict:
     # Supplement candidate dates from recent activities (avoids extra login/API calls)
     try:
         acts = client.get_activities_by_date(
-            (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d"),
+            account_days_ago(client, 30),
             today,
         ) or []
         for act in acts:
@@ -215,7 +215,7 @@ def get_training_status() -> dict:
     # without get_training_readiness_range fall back to the per-day scan.
     readiness = {}
     readiness_candidates: list[Any] = []
-    scan_start = (datetime.now() - timedelta(days=6)).strftime("%Y-%m-%d")
+    scan_start = account_days_ago(client, 6)
     try:
         range_entries = client.get_training_readiness_range(scan_start, today)
     except Exception:
@@ -223,7 +223,7 @@ def get_training_status() -> dict:
     if isinstance(range_entries, list):
         readiness_candidates = [entry for entry in range_entries if isinstance(entry, dict)]
     else:
-        scan_days = [(datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+        scan_days = [account_days_ago(client, i) for i in range(7)]
         with ThreadPoolExecutor(max_workers=len(scan_days)) as pool:
             for entries in pool.map(lambda day: _readiness_for_day(client, day), scan_days):
                 readiness_candidates.extend(entries)
