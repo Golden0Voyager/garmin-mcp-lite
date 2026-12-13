@@ -112,21 +112,25 @@ class TestProbeXiaomi:
 
 
 class TestGetStatus:
-    def test_ready_reflects_garmin_only(self) -> None:
+    def test_garmin_ready_reflects_garmin_only(self) -> None:
         # A user with no Xiaomi scale must not be told setup is incomplete.
         with (
             patch("garmin_mcp_lite.tools.status.probe_garmin", return_value={"ok": True}),
             patch("garmin_mcp_lite.tools.status.probe_xiaomi", return_value={"ok": False, "optional": True}),
         ):
             result = get_status()
-        assert result["ready"] is True
+        assert result["garmin_ready"] is True
         assert result["garmin"]["ok"] is True
         assert result["xiaomi"]["optional"] is True
+        # A bare `ready` would read as "both sides are in place" to an agent
+        # that only sees this payload.
+        assert "ready" not in result
 
-    def test_missing_garmin_token_is_not_ready(self) -> None:
+    def test_missing_garmin_token_is_not_garmin_ready(self) -> None:
+
         with (
             patch("garmin_mcp_lite.tools.status.probe_garmin", return_value={"ok": False, "detail": "no token"}),
             patch("garmin_mcp_lite.tools.status.probe_xiaomi", return_value={"ok": True}),
         ):
             result = get_status()
-        assert result["ready"] is False
+        assert result["garmin_ready"] is False
