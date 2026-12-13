@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import as_dict, as_list, days_ago_str, today_str
+from garmin_mcp_lite.tools._common import account_days_ago, account_today, as_dict, as_list
 from garmin_mcp_lite.tools.body import _account_offset, _ms, _write_composition, get_body_composition
 from garmin_mcp_lite.xiaomi import XiaomiError, fetch_weights
 
@@ -238,14 +238,14 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
         return {"error": str(exc), "written": []}
 
     try:
-        offset_s = _account_offset(client, days_ago_str(window), today_str())
+        offset_s = _account_offset(client, account_days_ago(client, window), account_today(client))
     except Exception:
         # An unreadable offset is not a reason to abandon the sync: without it the
         # timestamp is left alone, which is what every version before this did.
         offset_s = None
 
     try:
-        days_clocks = _window_clocks(client, days_ago_str(window), today_str())
+        days_clocks = _window_clocks(client, account_days_ago(client, window), account_today(client))
     except Exception:
         # Older garminconnect has no get_weigh_ins. Fall back to the day summary,
         # which cannot tell one weighing from another, so an occupied day counts as

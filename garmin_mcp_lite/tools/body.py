@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import as_dict, as_list, days_ago_str, today_str
+from garmin_mcp_lite.tools._common import account_days_ago, account_today, as_dict, as_list
 
 # Garmin reports every mass field in this payload in grams (69800.0 means 69.8 kg),
 # while every write path and every human means kilograms. Anything above this
@@ -101,11 +101,12 @@ def get_body_composition(days: int = 90, limit: int = 60) -> dict:
         limit: Maximum number of records to return, newest first. Defaults to 60.
     """
     window = max(1, min(int(days), _MAX_DAYS))
-    start = days_ago_str(window)
-    end = today_str()
+    client = get_client()
+    start = account_days_ago(client, window)
+    end = account_today(client)
 
     try:
-        payload = as_dict(get_client().get_body_composition(start, end))
+        payload = as_dict(client.get_body_composition(start, end))
     except Exception as e:
         return {"error": str(e)}
 

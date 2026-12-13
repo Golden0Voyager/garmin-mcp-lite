@@ -15,7 +15,6 @@ from garminconnect.exceptions import (
 from requests import HTTPError
 
 from garmin_mcp_lite.tools import body as body_mod
-from garmin_mcp_lite.tools._common import today_str
 from garmin_mcp_lite.tools.body import add_body_composition, get_body_composition
 
 _ISO_SECONDS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
@@ -137,7 +136,7 @@ class TestGetBodyComposition:
         start, end = mock_get_client.get_body_composition.call_args[0]
         expected = (datetime.now() - timedelta(days=730)).strftime("%Y-%m-%d")
         assert start == expected
-        assert end == today_str()
+        assert end == datetime.now().strftime("%Y-%m-%d")
 
 
 class TestAddBodyComposition:

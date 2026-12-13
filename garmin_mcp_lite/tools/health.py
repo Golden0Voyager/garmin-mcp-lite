@@ -1,7 +1,7 @@
 from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import as_dict, as_list, get_first, today_str
+from garmin_mcp_lite.tools._common import account_today, as_dict, as_list, get_first
 
 
 def _stage_minutes(sleep: dict, minutes_key: str, seconds_key: str) -> int | None:
@@ -44,7 +44,7 @@ def get_health_data(
     """
     client = get_client()
     if not date:
-        date = today_str()
+        date = account_today(client)
 
     # Annotated: the initial {"date": str} alone would infer dict[str, str], but every
     # branch below assigns a nested dict, so mypy rejects the whole function without this.

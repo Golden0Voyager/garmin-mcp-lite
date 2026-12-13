@@ -49,6 +49,9 @@ def mock_get_client() -> Generator[MagicMock]:
 
 def _build_fake() -> MagicMock:
     fake = MagicMock()
+    # The account clock the date defaults are cut from. The tests compute their
+    # expected dates with datetime.now(), so this keeps them equivalent.
+    fake.today.return_value = datetime.now().date()
 
     # -- activities --
     fake.get_activities_by_date.return_value = [

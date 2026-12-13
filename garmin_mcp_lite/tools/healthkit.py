@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import days_ago_str, today_str
+from garmin_mcp_lite.tools._common import account_days_ago, account_today
 from garmin_mcp_lite.tools.body import _account_offset, _write_composition, get_body_composition
 from garmin_mcp_lite.tools.weight_sync import (
     _MAX_DAYS,
@@ -224,12 +224,12 @@ def sync_healthkit(days: int = 30, dry_run: bool = False) -> dict:
         return {"error": str(exc), "written": []}
 
     try:
-        offset_s = _account_offset(client, days_ago_str(window), today_str())
+        offset_s = _account_offset(client, account_days_ago(client, window), account_today(client))
     except Exception:
         offset_s = None
 
     try:
-        days_clocks = _window_clocks(client, days_ago_str(window), today_str())
+        days_clocks = _window_clocks(client, account_days_ago(client, window), account_today(client))
     except Exception:
         days_clocks = {str(record.get("date")): [None] for record in existing.get("records", []) if record.get("date")}
 

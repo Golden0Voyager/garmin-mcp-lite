@@ -412,6 +412,12 @@ python test_e2e.py
 - 修复：`garmin_hrv_status` 的默认 `date` 取的是机器本地日期，而 Garmin 按账号资料时区切日，
   机器在另一时区时会取到相邻的那一夜（跨日界线差一天）。默认值改为 `client.today()`，
   即 Garmin 资料里的时区。
+- 修复：其余所有带默认日期的工具，其“今天”都取自机器时钟，而 Garmin 按账号所在时区切日。
+  宿主在另一时区时会静默取到相邻的一天，窗口类工具（`garmin_activities`、
+  `garmin_body_composition`、`garmin_fastest_splits`、`garmin_sync_weight`、
+  `garmin_sync_healthkit`）还会直接漏掉当天。`today_str` / `days_ago_str` 改为
+  `account_today` / `account_days_ago`（必须传入 client），调用点无法再默认取机器时钟；
+  `local_today` 是台账文件的显式例外——它按用户自己所在的那一天命名。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。

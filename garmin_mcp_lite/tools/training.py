@@ -5,11 +5,11 @@ from typing import Any
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import (
+    account_today,
     activity_local_date,
     as_dict,
     as_list,
     get_first,
-    today_str,
 )
 
 
@@ -21,7 +21,7 @@ def get_training_plan(date: str | None = None) -> dict:
     """
     client = get_client()
     if not date:
-        date = today_str()
+        date = account_today(client)
 
     # get_scheduled_workouts requires year and month parameters
     year, month = int(date[:4]), int(date[5:7])
@@ -127,7 +127,7 @@ def get_training_status() -> dict:
     per-day scan is only a fallback for Garmin builds without that endpoint.
     """
     client = get_client()
-    today = today_str()
+    today = account_today(client)
 
     # Fetch VO2Max using the get_max_metrics API.
     # Try multiple dates (today + recent activity dates) as the API

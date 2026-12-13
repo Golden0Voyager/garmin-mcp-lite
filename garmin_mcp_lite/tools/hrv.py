@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import as_dict, as_list
+from garmin_mcp_lite.tools._common import account_today, as_dict, as_list
 
 
 def get_hrv_status(date: str | None = None) -> dict[str, Any]:
@@ -17,7 +17,7 @@ def get_hrv_status(date: str | None = None) -> dict[str, Any]:
             by the account's day.
     """
     client = get_client()
-    target_date = date.strip() if date and date.strip() else client.today().isoformat()
+    target_date = date.strip() if date and date.strip() else account_today(client)
 
     try:
         data = client.get_hrv_data(target_date)

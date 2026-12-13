@@ -398,7 +398,7 @@ class TestLedgerLogging:
 
 class TestLedgerCli:
     def test_cli_morning_writes_today_by_default(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(ledger_module, "today_str", lambda: "2026-11-27")
+        monkeypatch.setattr(ledger_module, "local_today", lambda: "2026-11-27")
         monkeypatch.setattr(ledger_module, "run_ledger", lambda mode, date: _morning_payload())
         monkeypatch.setattr(ledger_module, "configure_logging", lambda log_dir=None: logging.getLogger("test-ledger"))
 

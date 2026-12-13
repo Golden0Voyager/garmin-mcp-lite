@@ -2,11 +2,11 @@ from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import (
+    account_days_ago,
+    account_today,
     as_list,
-    days_ago_str,
     format_duration,
     format_pace,
-    today_str,
 )
 
 # Garmin's fastest-split rows use metres; these are the distances it reports.
@@ -143,8 +143,8 @@ def get_fastest_splits(
     client = get_client()
 
     days = _PERIOD_DAYS.get(period, 365)
-    end = today_str()
-    start = days_ago_str(days)
+    end = account_today(client)
+    start = account_days_ago(client, days)
     per_distance = max(1, per_distance)
 
     try:

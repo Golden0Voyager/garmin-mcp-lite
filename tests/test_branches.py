@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 def _client(**endpoints: object) -> MagicMock:
     """Build a fake client; pass an Exception to make that endpoint raise."""
     fake = MagicMock()
+    fake.today.return_value = datetime.now().date()
     for name, value in endpoints.items():
         if isinstance(value, BaseException):
             getattr(fake, name).side_effect = value
