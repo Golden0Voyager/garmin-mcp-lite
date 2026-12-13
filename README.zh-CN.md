@@ -408,6 +408,11 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.13
+- 修复：`garmin_hrv_status` 的默认 `date` 取的是机器本地日期，而 Garmin 按账号资料时区切日，
+  机器在另一时区时会取到相邻的那一夜（跨日界线差一天）。默认值改为 `client.today()`，
+  即 Garmin 资料里的时区。
+
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
 - `garmin_health`：睡眠补充分期明细、评分因子、睡眠窗口、夜间 SpO2/呼吸/压力/HRV、翻身次数与身体电量变化；新增 `lifestyle` 指标，返回生活日志完成情况与追踪条目。

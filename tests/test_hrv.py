@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from unittest.mock import MagicMock
 
 from garmin_mcp_lite.tools.hrv import get_hrv_status
@@ -81,6 +82,16 @@ class TestGetHrvStatus:
         mock_get_client.get_hrv_data.return_value = None
         res = get_hrv_status("2026-11-05")
         assert res["status"] == "NO_DATA"
+
+    def test_default_date_is_the_account_day_not_the_machine_day(self, mock_get_client: MagicMock) -> None:
+        # Garmin keys HRV by the account's calendar date. The machine's date
+        # returns the neighbouring night whenever the two zones disagree.
+        mock_get_client.today.return_value = date(2026, 11, 8)
+        mock_get_client.get_hrv_data.return_value = {
+            "hrvSummary": {"calendarDate": "2026-11-08", "status": "BALANCED"}
+        }
+        get_hrv_status()
+        mock_get_client.get_hrv_data.assert_called_once_with("2026-11-08")
 
     def test_hrv_api_exception(self, mock_get_client: MagicMock) -> None:
         mock_get_client.get_hrv_data.side_effect = RuntimeError("network timeout")

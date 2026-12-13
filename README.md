@@ -415,6 +415,12 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.13
+- Fix: `garmin_hrv_status` defaulted `date` to the machine's calendar day, while
+  Garmin keys overnight HRV by the account's day. A host in another timezone
+  therefore returned the neighbouring night — off by one across the date line.
+  The default is now `client.today()`, the timezone on the Garmin profile.
+
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
 - `garmin_health`: sleep now includes full stage breakdown, score components, sleep window, overnight SpO2/respiration/stress/HRV, restless moments, and body-battery change; new `lifestyle` metric reports daily-log completion counts and tracked items.

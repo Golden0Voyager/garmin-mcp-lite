@@ -3,17 +3,21 @@ from __future__ import annotations
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import as_dict, as_list, today_str
+from garmin_mcp_lite.tools._common import as_dict, as_list
 
 
 def get_hrv_status(date: str | None = None) -> dict[str, Any]:
     """Get overnight HRV (Heart Rate Variability) status, baseline, and recovery guidance.
 
     Args:
-        date: Date in YYYY-MM-DD format (defaults to today).
+        date: Date in YYYY-MM-DD format, read as the Garmin account's calendar
+            date — the timezone on the Garmin profile, not the caller's.
+            Defaults to today in that timezone: the machine's date is a day off
+            whenever the two zones disagree near midnight, and the API keys HRV
+            by the account's day.
     """
     client = get_client()
-    target_date = date.strip() if date and date.strip() else today_str()
+    target_date = date.strip() if date and date.strip() else client.today().isoformat()
 
     try:
         data = client.get_hrv_data(target_date)
