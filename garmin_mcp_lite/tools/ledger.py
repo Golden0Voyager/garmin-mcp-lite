@@ -16,7 +16,7 @@ from typing import Any, Literal, cast
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools import activities, health, hrv, training
-from garmin_mcp_lite.tools._common import as_dict, as_list, summarize_activity, today_str
+from garmin_mcp_lite.tools._common import as_dict, as_list, local_today, summarize_activity
 
 _LedgerMode = Literal["morning", "evening"]
 
@@ -353,7 +353,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code or 0)
 
-    date = args.date or today_str()
+    date = args.date or local_today()
     mode = cast(_LedgerMode, args.mode)
     logger = logging.getLogger("garmin_mcp_lite.ledger")
     try:
