@@ -157,7 +157,7 @@ class TestGetTrainingStatus:
         del mock_get_client.get_training_four_week_load_balance
         mock_get_client.connectapi.side_effect = None
         mock_get_client.connectapi.return_value = payload
-        monkeypatch.setattr("garmin_mcp_lite.tools.training.today_str", lambda: "2026-06-18")
+        monkeypatch.setattr("garmin_mcp_lite.tools.training.account_today", lambda client: "2026-06-18")
 
         four_week = get_training_status()["four_week_load"]
 
