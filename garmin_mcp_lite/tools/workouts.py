@@ -5,6 +5,7 @@ from datetime import date
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
+from garmin_mcp_lite.tools._common import schedule_row_fields
 
 
 def _event_day(raw: Any) -> date | None:
@@ -147,9 +148,13 @@ def _build_step(
 
 
 def _parse_positive_id(raw: int | str, label: str) -> tuple[int | None, str | None]:
-    """Parse a positive numeric ID; returns (parsed_id, error_message)."""
+    """Parse a positive numeric ID; returns (parsed_id, error_message).
+
+    Quotes are stripped first: the CLI takes JSON, so an id often arrives as
+    `'"1844464288"'` and an unstripped string would be rejected as non-numeric.
+    """
     try:
-        val = int(raw)
+        val = int(str(raw).strip().strip("\"'"))
     except (ValueError, TypeError):
         return None, f"Invalid {label} '{raw}': expected positive integer"
     if val <= 0:
@@ -176,17 +181,17 @@ def _conflicts_on(
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        embedded = row.get("workout")
-        embedded = embedded if isinstance(embedded, dict) else {}
-        existing_id = embedded.get("workoutId")
-        if existing_id == skip_workout_id:
+        # Same normalization the plan tools use, so a row without an embedded
+        # workout still reports its name and sport instead of nulls.
+        fields = schedule_row_fields(row)
+        if fields["workout_id"] == skip_workout_id:
             continue
         conflicts.append(
             {
-                "schedule_id": row.get("workoutScheduleId"),
-                "workout_id": existing_id,
-                "name": embedded.get("workoutName"),
-                "sport": (embedded.get("sportType") or {}).get("sportTypeKey"),
+                "schedule_id": fields["schedule_id"],
+                "workout_id": fields["workout_id"],
+                "name": fields["name"],
+                "sport": fields["sport"],
             }
         )
     return conflicts
