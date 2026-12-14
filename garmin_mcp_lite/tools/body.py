@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import account_days_ago, account_today, as_dict, as_list
+from garmin_mcp_lite.tools._common import account_days_ago, account_now, account_today, as_dict, as_list
 
 # Garmin reports every mass field in this payload in grams (69800.0 means 69.8 kg),
 # while every write path and every human means kilograms. Anything above this
@@ -169,9 +169,9 @@ def _fit_optional(value: float | None) -> float | None:
     return None if value is None else _fit_scaled(value)
 
 
-def _resolve_timestamp(date: str | None) -> str:
+def _resolve_timestamp(date: str | None, client: Any) -> str:
     if not date:
-        return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        return account_now(client)
     text = str(date).strip()
     try:
         parsed = datetime.fromisoformat(text)
@@ -389,10 +389,11 @@ def add_body_composition(
         basal_met: Basal metabolic rate in kcal/day.
         metabolic_age: Metabolic age in years.
     """
+    client = get_client()
     return _write_composition(
-        get_client(),
+        client,
         value=_validate_weight(weight),
-        timestamp=_resolve_timestamp(date),
+        timestamp=_resolve_timestamp(date, client),
         body_fat=body_fat,
         body_water=body_water,
         muscle_mass=muscle_mass,

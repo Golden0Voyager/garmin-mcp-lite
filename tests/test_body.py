@@ -303,10 +303,16 @@ class TestAddBodyComposition:
         assert result["written"] is False
         assert result["error"] == "upload rejected"
 
+    def test_unset_time_comes_from_the_account_clock(self, mock_get_client: MagicMock) -> None:
+        # A weigh-in with no explicit time must not be stamped with the machine's
+        # clock: the write path reads it as account wall time.
+        mock_get_client.now.return_value = datetime(2026, 11, 8, 7, 15, 0)
+        assert body_mod._resolve_timestamp(None, mock_get_client) == "2026-11-08T07:15:00"
+
     def test_old_garminconnect_gets_a_readable_error(self) -> None:
         # add_body_composition() is missing from the oldest versions this package
         # still allows; an AttributeError would tell the user nothing.
-        legacy = MagicMock(spec=["get_body_composition"])
+        legacy = MagicMock(spec=["get_body_composition", "now"])
 
         with patch.object(body_mod, "get_client", return_value=legacy):
             result = add_body_composition(weight=70.5)

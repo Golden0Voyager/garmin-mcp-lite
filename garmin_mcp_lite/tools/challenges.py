@@ -7,7 +7,7 @@ from garmin_mcp_lite.tools._common import as_list
 def get_challenges() -> dict:
     """Get in-progress challenges and badge completion status, including virtual challenges and monthly badges."""
     client = get_client()
-    now = datetime.now()
+    today = client.today()
 
     result: dict[str, list[dict]] = {
         "virtual_challenges": [],
@@ -46,7 +46,7 @@ def get_challenges() -> dict:
             end = datetime.fromisoformat(end_str.split("T")[0])
 
             # Only include active and joined challenges
-            if start <= now <= end and b.get("userJoined"):
+            if start.date() <= today <= end.date() and b.get("userJoined"):
                 progress = b.get("badgeProgressValue", 0)
                 target = b.get("badgeTargetValue", 0)
 

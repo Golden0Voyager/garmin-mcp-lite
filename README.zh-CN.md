@@ -418,6 +418,11 @@ python test_e2e.py
   `garmin_sync_healthkit`）还会直接漏掉当天。`today_str` / `days_ago_str` 改为
   `account_today` / `account_days_ago`（必须传入 client），调用点无法再默认取机器时钟；
   `local_today` 是台账文件的显式例外——它按用户自己所在的那一天命名。
+- 修复：同样的机器时钟还残留在其余日期窗口里——`garmin_hr_trend`、
+  `garmin_race_prediction`、`garmin_weekly_stats`、`garmin_events`、`garmin_challenges`，
+  以及 `garmin_training_status` 内部的活动/准备度扫描；另外，不带日期写入的称重记录其时间戳
+  也取机器时钟。这些现在都读账号时钟。台账文件、本机 Apple Health 桥接文件与本地小米缓存
+  仍用机器时钟——它们描述的是这台机器，而不是 Garmin 账号。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。

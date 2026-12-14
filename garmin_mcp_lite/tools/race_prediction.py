@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
@@ -67,7 +67,7 @@ def get_race_prediction(period: Literal["today", "90d", "1y"] = "today") -> dict
         }
 
     days = _WINDOW_DAYS.get(period, 90)
-    end = datetime.now()
+    end = client.today()
     start = end - timedelta(days=days)
     try:
         rows = _rows(

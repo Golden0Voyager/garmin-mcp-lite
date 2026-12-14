@@ -429,6 +429,13 @@ python test_e2e.py
   `account_days_ago`, which take the client, so no call site can pick the machine
   clock by default; `local_today` is the explicit exception for the ledger file,
   which is named by the day the user is living in.
+- Fix: the same clock leaked into the remaining date windows — `garmin_hr_trend`,
+  `garmin_race_prediction`, `garmin_weekly_stats`, `garmin_events`,
+  `garmin_challenges`, and the activity/readiness scans inside
+  `garmin_training_status` — and into the timestamp of a weigh-in written with no
+  date. All of them read the account clock now. The ledger file, the local Apple
+  Health bridge file and the local Mi Fitness cache keep the machine clock: they
+  describe this host, not the Garmin account.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.

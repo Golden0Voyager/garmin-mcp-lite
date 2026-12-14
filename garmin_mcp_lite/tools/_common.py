@@ -10,6 +10,12 @@ class AccountClock(Protocol):
     def today(self) -> date: ...
 
 
+class AccountNow(Protocol):
+    """The one thing a Garmin client must provide to read the account's clock."""
+
+    def now(self) -> datetime: ...
+
+
 def account_today(client: AccountClock) -> str:
     """Today's calendar date in the Garmin account's timezone.
 
@@ -27,6 +33,15 @@ def account_today(client: AccountClock) -> str:
 def account_days_ago(client: AccountClock, days: int) -> str:
     """`days` before today, counted in the Garmin account's timezone."""
     return (client.today() - timedelta(days=days)).isoformat()
+
+
+def account_now(client: AccountNow) -> str:
+    """The account's local wall clock, as YYYY-MM-DDTHH:MM:SS.
+
+    A write that carries no explicit time is stamped with this, so the entry
+    lands at the hour the user would call "now" in their own zone.
+    """
+    return client.now().strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def local_today() -> str:
