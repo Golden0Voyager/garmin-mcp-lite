@@ -61,11 +61,13 @@ ADDITIVE: frozenset[str] = frozenset(
     }
 )
 
-# Remove state that already exists.
+# Remove state that already exists, or overwrite a field whose previous value is
+# gone once the call returns.
 DESTRUCTIVE: frozenset[str] = frozenset(
     {
         "garmin_delete_event",
         "garmin_delete_workout",
+        "garmin_update_activity",
     }
 )
 
@@ -79,6 +81,9 @@ IDEMPOTENT: frozenset[str] = frozenset(
         "garmin_delete_workout",
         "garmin_sync_healthkit",
         "garmin_sync_weight",
+        # Setting the same name, description or type twice leaves the field
+        # where the first call left it.
+        "garmin_update_activity",
     }
 )
 
