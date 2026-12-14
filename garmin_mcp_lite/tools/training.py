@@ -19,8 +19,9 @@ from garmin_mcp_lite.tools._common import (
 # instead of handing back an id that looks right and fails.
 _SCHEDULE_ID_NOTE = (
     "schedule_id is the workout-schedule id that garmin_delete_workout needs. "
-    "This calendar entry carries none, so it is null; use the schedule_id returned "
-    "by garmin_schedule_running_workout or garmin_schedule_cycling_workout. "
+    "Neither the calendar entry nor the schedule service reported one for this "
+    "workout, so it is null; use the schedule_id returned by "
+    "garmin_schedule_running_workout / garmin_schedule_cycling_workout. "
     "calendar_item_id is the calendar's own entry id and cannot unschedule."
 )
 
@@ -44,11 +45,47 @@ def _is_workout_item(item: dict) -> bool:
     )
 
 
+def _fill_schedule_ids(client: Any, day: str, workouts: list[dict]) -> None:
+    """Attach the ids the schedule service needs when the calendar omits them.
+
+    The monthly calendar leaves `workoutScheduleId` empty on every entry, while
+    `garmin_delete_workout` needs exactly that id. One same-call request to the
+    schedule service supplies it, matched on `workoutId`.
+
+    Two entries of the same template on one day cannot be told apart this way and
+    share the last id the service reported; schedule each template once per day
+    if an id has to be exact.
+    """
+    if not any(workout["schedule_id"] is None for workout in workouts):
+        return
+    try:
+        rows = client.get_scheduled_workouts_by_period(day, day)
+    except Exception:  # the calendar entry stays usable without the id
+        return
+
+    by_workout_id: dict[Any, Any] = {}
+    for row in as_list(rows):
+        if not isinstance(row, dict):
+            continue
+        schedule_id = row.get("workoutScheduleId")
+        workout_id = row.get("workoutId") or as_dict(row.get("workout")).get("workoutId")
+        if schedule_id and workout_id:
+            by_workout_id[workout_id] = schedule_id
+
+    for workout in workouts:
+        if workout["schedule_id"] is None and workout["workout_id"] in by_workout_id:
+            workout["schedule_id"] = by_workout_id[workout["workout_id"]]
+
+
 def get_training_plan(date: str | None = None) -> dict:
     """Get every workout scheduled on a specific date.
 
     The top-level fields describe the first workout of the day; `workouts` holds
     all of them, since a day can carry two sessions.
+
+    `schedule_id` is the id `garmin_delete_workout` accepts. The monthly calendar
+    does not carry it, so one extra request to the schedule service fills it in;
+    when that fails it is null and `schedule_id_note` says why.
 
     Args:
         date: Date in YYYY-MM-DD format. Defaults to today.
@@ -91,6 +128,8 @@ def get_training_plan(date: str | None = None) -> dict:
             "message": "No training planned for this date.",
         }
 
+    _fill_schedule_ids(client, date, workouts)
+
     first = workouts[0]
     result = {
         "date": date,
@@ -105,10 +144,19 @@ def get_training_plan(date: str | None = None) -> dict:
 
 
 def _scheduled_item(client: Any, item: dict) -> dict:
-    """One calendar entry, with the workout's own fields merged in when reachable."""
-    workout_id = item.get("workoutId")
-    detail: dict = {}
-    if workout_id:
+    """One scheduled entry, normalized across the two shapes Garmin returns.
+
+    The monthly calendar sends `date` + `workoutId` and needs a second request
+    for the steps. The period endpoint sends `calendarDate` and embeds the whole
+    workout under `workout`, steps included — reading only the monthly keys left
+    every field of those rows null. Handle both, and skip the second request
+    when the workout is already there.
+    """
+    embedded = item.get("workout")
+    detail = embedded if isinstance(embedded, dict) else {}
+
+    workout_id = item.get("workoutId") or detail.get("workoutId")
+    if not detail and workout_id:
         try:
             fetched = client.get_workout_by_id(workout_id)
         except Exception:  # a deleted workout must not hide the rest of the week
@@ -129,7 +177,10 @@ def _scheduled_item(client: Any, item: dict) -> dict:
     )
 
     return {
-        "date": str(item.get("date") or item.get("scheduleDate") or "")[:10] or None,
+        "date": str(
+            item.get("date") or item.get("calendarDate") or item.get("scheduleDate") or ""
+        )[:10]
+        or None,
         "workout_id": workout_id,
         # The id `delete_workout` needs. The calendar's own entry id is a
         # different id and is reported separately rather than posing as this one.
