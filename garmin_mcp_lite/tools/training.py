@@ -11,6 +11,7 @@ from garmin_mcp_lite.tools._common import (
     as_dict,
     as_list,
     get_first,
+    schedule_row_fields,
 )
 
 # The calendar entry id and the workout-schedule id are different ids on Garmin's
@@ -52,9 +53,9 @@ def _fill_schedule_ids(client: Any, day: str, workouts: list[dict]) -> None:
     `garmin_delete_workout` needs exactly that id. One same-call request to the
     schedule service supplies it, matched on `workoutId`.
 
-    Two entries of the same template on one day cannot be told apart this way and
-    share the last id the service reported; schedule each template once per day
-    if an id has to be exact.
+    Matching is only trusted when it is unambiguous: the same template scheduled
+    twice on one day yields two ids for one `workoutId`, and guessing which entry
+    owns which would hand back an id that answers 404. Those stay null.
     """
     if not any(workout["schedule_id"] is None for workout in workouts):
         return
@@ -63,18 +64,18 @@ def _fill_schedule_ids(client: Any, day: str, workouts: list[dict]) -> None:
     except Exception:  # the calendar entry stays usable without the id
         return
 
-    by_workout_id: dict[Any, Any] = {}
+    by_workout_id: dict[Any, set[Any]] = {}
     for row in as_list(rows):
         if not isinstance(row, dict):
             continue
-        schedule_id = row.get("workoutScheduleId")
-        workout_id = row.get("workoutId") or as_dict(row.get("workout")).get("workoutId")
-        if schedule_id and workout_id:
-            by_workout_id[workout_id] = schedule_id
+        fields = schedule_row_fields(row)
+        if fields["schedule_id"] and fields["workout_id"]:
+            by_workout_id.setdefault(fields["workout_id"], set()).add(fields["schedule_id"])
 
     for workout in workouts:
-        if workout["schedule_id"] is None and workout["workout_id"] in by_workout_id:
-            workout["schedule_id"] = by_workout_id[workout["workout_id"]]
+        candidates = by_workout_id.get(workout["workout_id"], set())
+        if workout["schedule_id"] is None and len(candidates) == 1:
+            workout["schedule_id"] = next(iter(candidates))
 
 
 def get_training_plan(date: str | None = None) -> dict:
@@ -146,16 +147,15 @@ def get_training_plan(date: str | None = None) -> dict:
 def _scheduled_item(client: Any, item: dict) -> dict:
     """One scheduled entry, normalized across the two shapes Garmin returns.
 
-    The monthly calendar sends `date` + `workoutId` and needs a second request
-    for the steps. The period endpoint sends `calendarDate` and embeds the whole
-    workout under `workout`, steps included — reading only the monthly keys left
-    every field of those rows null. Handle both, and skip the second request
-    when the workout is already there.
+    The field extraction lives in `_common.schedule_row_fields` so the schedule
+    tools and the conflict check cannot drift apart. The monthly calendar needs a
+    second request for the steps; the period endpoint embeds the whole workout,
+    which this skips.
     """
-    embedded = item.get("workout")
-    detail = embedded if isinstance(embedded, dict) else {}
+    fields = schedule_row_fields(item)
+    detail = fields["embedded"]
 
-    workout_id = item.get("workoutId") or detail.get("workoutId")
+    workout_id = fields["workout_id"]
     if not detail and workout_id:
         try:
             fetched = client.get_workout_by_id(workout_id)
@@ -168,28 +168,23 @@ def _scheduled_item(client: Any, item: dict) -> dict:
     sport_type = detail.get("sportType")
     if isinstance(sport_type, dict):
         sport = sport_type.get("sportTypeKey")
-    sport = sport or item.get("sportTypeKey")
 
     duration = (
         detail.get("estimatedDurationInSecs")
-        or item.get("estimatedDurationInSecs")
-        or item.get("estimatedDuration")
+        or fields["duration"]
     )
 
     return {
-        "date": str(
-            item.get("date") or item.get("calendarDate") or item.get("scheduleDate") or ""
-        )[:10]
-        or None,
+        "date": fields["date"],
         "workout_id": workout_id,
         # The id `delete_workout` needs. The calendar's own entry id is a
         # different id and is reported separately rather than posing as this one.
-        "schedule_id": item.get("workoutScheduleId") or item.get("scheduleId"),
-        "calendar_item_id": item.get("id"),
-        "name": detail.get("workoutName") or item.get("title"),
-        "sport": sport,
+        "schedule_id": fields["schedule_id"],
+        "calendar_item_id": fields["calendar_item_id"],
+        "name": detail.get("workoutName") or fields["name"],
+        "sport": sport or fields["sport"],
         "duration_min": int(duration) // 60 if duration else None,
-        "description": detail.get("description"),
+        "description": detail.get("description") or fields["description"],
         "target": _extract_target(detail or item),
     }
 
