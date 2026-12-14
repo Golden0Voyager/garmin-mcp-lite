@@ -423,7 +423,7 @@ wheels = [
 
 [[package]]
 name = "garmin-mcp-lite"
-version = "0.1.13"
+version = "0.1.14"
 source = { editable = "." }
 dependencies = [
     { name = "curl-cffi" },

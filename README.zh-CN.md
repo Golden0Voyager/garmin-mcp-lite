@@ -484,11 +484,15 @@ python test_e2e.py
   （`days` 数组），无需逐日调用。`days=1` 保持原有单日返回形状不变。
 - 新增：`garmin_gear` 支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）；它与
   `garmin_activity_detail` 同时输出 `distance_km` 与 `distance_used_km`（同一数值）。
+
+### 0.1.14
 - 修复：`garmin_delete_workout` 接受带 JSON 引号的 id（`'"1844464288"'`），
   CLI 会原样传入，此前被当成非数字拒绝。
 - 修复：同一 `workoutId` 对应多个 schedule id 时，`garmin_training_plan` 的
   `schedule_id` 保持 null，而不是猜一个必然 404 的 id。
 - 修复：冲突列表对未内嵌 workout 的行也能报出名称与运动类型，行归一化与计划工具共用同一实现。
+- 文档：工具表补 `garmin_gear` 的返回结构；中文变更记录不再声称查询失败时 `conflicts`
+  为空列表——代码返回的是 null。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
