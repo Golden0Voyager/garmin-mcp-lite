@@ -11,7 +11,7 @@
 > 4. **No Password Request**: Never ask the user for their Garmin password. Authentication is handled out-of-band via a local token.
 > 5. **Health Tip**: `garmin_health` now supports a `metric` parameter — use `"steps"`, `"sleep"`, `"hrv"`, `"spo2"`, `"body_battery"`, etc., to query specific data and save context window.
 > 6. **Zone Context**: `garmin_activity_detail` returns seconds per heart rate zone but no boundaries. Call `garmin_zones` first to get the bpm ranges before judging intensity.
-> 7. **Setup Check**: `garmin_status` reports whether the one-time logins (Garmin required, Mi Fitness optional) are valid and, when not, the exact command to run next. Call it before troubleshooting anything auth-related.
+> 7. **Setup Check**: `garmin_status` reports whether the one-time logins (Garmin required, Mi Fitness optional) are valid and, when not, the exact command to run next. It also reports `timezone` — the zone the date-based tools key their days by, with the `source` it was read from. `source == "machine-local"` means Garmin did not report the profile zone, so a day can be off by one: check it before blaming the data. Call it before troubleshooting anything auth-related, or when a date looks wrong.
 <!-- AI CONTEXT END -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -32,7 +32,7 @@ It exposes **31 precisely-curated endpoints** for deep analysis of running, cycl
 
 | Tool | Functionality |
 |:---|:---|
-| `garmin_status` | Check both one-time logins (Garmin required, Mi Fitness optional) and report the exact command to run next when something is missing or expired. |
+| `garmin_status` | Check both one-time logins (Garmin required, Mi Fitness optional), report the exact command to run next when something is missing or expired, and name the timezone the date-based tools key their days by (`timezone.name` / `timezone.source`). |
 
 ### 🏃 Activity & Training
 
@@ -436,6 +436,11 @@ python test_e2e.py
   date. All of them read the account clock now. The ledger file, the local Apple
   Health bridge file and the local Mi Fitness cache keep the machine clock: they
   describe this host, not the Garmin account.
+- New: `garmin_status` now reports `timezone` — the zone Garmin evaluates
+  calendar dates in, with the `source` it was read from. When the profile zone is
+  unreadable, garminconnect substitutes the machine's zone without saying so and
+  every date default drifts with it; `source` turns that silent substitution into
+  a field the assistant can check.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
