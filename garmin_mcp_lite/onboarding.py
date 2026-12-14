@@ -7,6 +7,7 @@ the wording of "what to run next" cannot drift between the two.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from garmin_mcp_lite.client import TOKEN_FILE, get_client
@@ -35,6 +36,53 @@ def probe_garmin() -> dict[str, Any]:
         result["detail"] = str(e)
         return result
     result.update({"ok": True, "next": None, "account": str(account), "detail": "token valid"})
+    return result
+
+def _utc_offset_label(offset: timedelta | None) -> str:
+    """Render a UTC offset the way a person reads it: 'UTC+08:00'."""
+    seconds = int((offset or timedelta()).total_seconds())
+    sign = "-" if seconds < 0 else "+"
+    seconds = abs(seconds)
+    return f"UTC{sign}{seconds // 3600:02d}:{seconds % 3600 // 60:02d}"
+
+
+def probe_timezone() -> dict[str, Any]:
+    """Report which timezone Garmin evaluates calendar dates in. Never raises.
+
+    The date-based tools cut their default days from the account's clock. That
+    holds only while Garmin reports the profile timezone: when it does not,
+    garminconnect substitutes this machine's zone without saying so, and the days
+    drift by one near midnight. Reporting `source` is what keeps that
+    substitution visible — a bare zone name could not tell the two apart.
+
+    The machine offset is read from the machine clock on purpose: it describes
+    this host, which is the point of the fallback branch.
+    """
+    result: dict[str, Any] = {
+        "name": None,
+        "source": "machine-local",
+        "machine_offset": _utc_offset_label(datetime.now().astimezone().utcoffset()),
+    }
+    try:
+        name = get_client().get_user_timezone()
+    except Exception as e:
+        # `garmin_status` must answer even when the login is gone, and that is
+        # exactly the state in which the date defaults degrade.
+        result["detail"] = str(e)
+        return result
+    if name:
+        result.update(
+            {
+                "name": name,
+                "source": "garmin-profile",
+                "detail": f"Garmin reports {name}; date-based tools key their days by it.",
+            }
+        )
+        return result
+    result["detail"] = (
+        f"Garmin reported no profile timezone, so date-based tools follow this machine's "
+        f"{result['machine_offset']} and a day can be off by one near midnight."
+    )
     return result
 
 

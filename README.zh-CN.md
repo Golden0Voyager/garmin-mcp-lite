@@ -8,7 +8,7 @@
 > 3. **大部分只读**：17 个工具只读；三个会写入体重数据（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）。调用前先和用户确认数字，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。
 > 4. **禁止索要密码**：绝对不要向用户索要他们的 Garmin 密码。身份验证已在外部通过本地 Token 安全完成。
 > 5. **区间解读**：`garmin_activity_detail` 返回的心率区间只有秒数、没有边界。判断强度前先调用 `garmin_zones` 拿到各区间 bpm 范围。
-> 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需，小米可选）是否有效，并给出失效时要跑的确切命令。排查任何认证问题前先调它。
+> 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需，小米可选）是否有效，并给出失效时要跑的确切命令。它同时报告 `timezone` —— 带日期的工具据以切日的时区，以及读自哪里（`source`）；`source == "machine-local"` 表示 Garmin 没报出资料时区，日期可能差一天，别怪数据。排查认证问题前、或发现日期不对时先调它。
 <!-- AI CONTEXT END -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -29,7 +29,7 @@
 
 | 工具 | 功能 |
 |:---|:---|
-| `garmin_status` | 检查两个一次性登录（Garmin 必需、小米可选）是否就位且有效，缺失或失效时给出下一步要跑的确切命令 |
+| `garmin_status` | 检查两个一次性登录（Garmin 必需、小米可选）是否就位且有效，缺失或失效时给出下一步要跑的确切命令，并报告带日期的工具据以切日的时区（`timezone.name` / `timezone.source`） |
 
 ### 🏃 活动与训练
 
@@ -423,6 +423,9 @@ python test_e2e.py
   以及 `garmin_training_status` 内部的活动/准备度扫描；另外，不带日期写入的称重记录其时间戳
   也取机器时钟。这些现在都读账号时钟。台账文件、本机 Apple Health 桥接文件与本地小米缓存
   仍用机器时钟——它们描述的是这台机器，而不是 Garmin 账号。
+- 新增：`garmin_status` 现在同时报告 `timezone` —— Garmin 据以切日的时区，以及读自哪里（`source`）。
+  资料时区读不到时，garminconnect 会不声不响地换成机器时区，所有默认日期随之偏移；
+  `source` 把这个静默替换变成 agent 能检查的字段。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
