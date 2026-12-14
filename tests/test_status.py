@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from garmin_mcp_lite import onboarding
-from garmin_mcp_lite.onboarding import probe_garmin, probe_xiaomi
+from garmin_mcp_lite.onboarding import probe_garmin, probe_timezone, probe_xiaomi
 from garmin_mcp_lite.tools.status import get_status
 from garmin_mcp_lite.xiaomi import XiaomiError
 
@@ -111,15 +111,45 @@ class TestProbeXiaomi:
         assert saved == [rotated]
 
 
+class TestProbeTimezone:
+    def test_profile_timezone_is_reported_with_its_source(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_user_timezone.return_value = "Asia/Shanghai"
+        result = probe_timezone()
+        assert result["name"] == "Asia/Shanghai"
+        assert result["source"] == "garmin-profile"
+        assert "Asia/Shanghai" in result["detail"]
+
+    def test_unreadable_profile_timezone_exposes_the_machine_fallback(self, mock_get_client: MagicMock) -> None:
+        # garminconnect swaps in the machine's zone without saying so; this field
+        # is the only place that swap becomes readable.
+        mock_get_client.get_user_timezone.return_value = None
+        result = probe_timezone()
+        assert result["name"] is None
+        assert result["source"] == "machine-local"
+        assert result["machine_offset"].startswith("UTC")
+        assert "machine" in result["detail"]
+
+    def test_missing_login_degrades_instead_of_raising(self) -> None:
+        with patch("garmin_mcp_lite.onboarding.get_client", side_effect=RuntimeError("Garmin token not found")):
+            result = probe_timezone()
+        assert result["source"] == "machine-local"
+        assert "token not found" in result["detail"]
+
+
 class TestGetStatus:
     def test_garmin_ready_reflects_garmin_only(self) -> None:
         # A user with no Xiaomi scale must not be told setup is incomplete.
         with (
             patch("garmin_mcp_lite.tools.status.probe_garmin", return_value={"ok": True}),
             patch("garmin_mcp_lite.tools.status.probe_xiaomi", return_value={"ok": False, "optional": True}),
+            patch(
+                "garmin_mcp_lite.tools.status.probe_timezone",
+                return_value={"name": "Asia/Shanghai", "source": "garmin-profile"},
+            ),
         ):
             result = get_status()
         assert result["garmin_ready"] is True
+        assert result["timezone"] == {"name": "Asia/Shanghai", "source": "garmin-profile"}
         assert result["garmin"]["ok"] is True
         assert result["xiaomi"]["optional"] is True
         # A bare `ready` would read as "both sides are in place" to an agent
@@ -131,6 +161,10 @@ class TestGetStatus:
         with (
             patch("garmin_mcp_lite.tools.status.probe_garmin", return_value={"ok": False, "detail": "no token"}),
             patch("garmin_mcp_lite.tools.status.probe_xiaomi", return_value={"ok": True}),
+            patch(
+                "garmin_mcp_lite.tools.status.probe_timezone",
+                return_value={"name": None, "source": "machine-local"},
+            ),
         ):
             result = get_status()
         assert result["garmin_ready"] is False
