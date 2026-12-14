@@ -234,12 +234,39 @@ def _build_fake() -> MagicMock:
         {"calendarDate": "2026-06-15", "acuteTolerance": 42000, "acuteImpactLoad": 38000, "acuteDistance": 35000},
         {"calendarDate": "2026-06-22", "acuteTolerance": 45000, "acuteImpactLoad": 40000, "acuteDistance": 36000},
     ]
+    # Shapes copied from the live API, not invented: the period endpoint keys the
+    # day as `calendarDate` and embeds the whole workout, steps included.
     fake.get_scheduled_workouts_by_period.return_value = [
-        # 999 carries a workoutScheduleId (the id `delete_workout` needs); 1000
-        # does not, so both the found and the missing case stay covered.
-        {"date": "2026-06-19", "itemType": "workout", "workoutId": 999, "id": 5001, "workoutScheduleId": 7001, "title": "Easy Recovery Run", "sportTypeKey": "running"},
+        {
+            "calendarDate": "2026-06-19",
+            "itemType": "workout",
+            "id": 5001,
+            "workoutScheduleId": 7001,
+            "workout": {
+                "workoutId": 999,
+                "workoutName": "Easy Recovery Run",
+                "sportType": {"sportTypeKey": "running"},
+                "estimatedDurationInSecs": 2700,
+                "description": "Easy recovery run at conversational pace.",
+                "workoutSegments": [
+                    {
+                        "workoutSteps": [
+                            {
+                                "stepOrder": 1,
+                                "targetType": {"workoutTargetTypeKey": "pace"},
+                                "targetValueOne": 5.5,
+                                "targetValueTwo": 6.5,
+                                "targetValueUnit": "min/km",
+                            }
+                        ]
+                    }
+                ],
+            },
+        },
         {"date": "2026-06-21", "itemType": "note", "title": "Rest week note"},
-        {"date": "2026-06-22", "itemType": "workout", "workoutId": 1000, "id": 5002, "title": "Tempo Run", "sportTypeKey": "running"},
+        # No embedded workout and no workoutScheduleId: exercises the detail
+        # request and the null-id note together.
+        {"calendarDate": "2026-06-22", "itemType": "workout", "id": 5002, "workoutId": 1000, "title": "Tempo Run", "sportTypeKey": "running"},
     ]
 
     # -- goals --
