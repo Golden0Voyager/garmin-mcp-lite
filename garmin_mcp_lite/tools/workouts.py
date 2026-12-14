@@ -157,6 +157,77 @@ def _parse_positive_id(raw: int | str, label: str) -> tuple[int | None, str | No
     return val, None
 
 
+def _conflicts_on(
+    client: Any, day: str, skip_workout_id: Any
+) -> list[dict[str, Any]] | None:
+    """Sessions already on `day`, excluding the template just uploaded.
+
+    Two sessions on one day is legitimate (a run and a ride), so occupancy is
+    reported rather than refused. Returns `None` when the lookup itself fails:
+    an empty list would read as "the day is free", which the check did not
+    establish.
+    """
+    try:
+        rows = client.get_scheduled_workouts_by_period(day, day)
+    except Exception:
+        return None
+
+    conflicts: list[dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        embedded = row.get("workout")
+        embedded = embedded if isinstance(embedded, dict) else {}
+        existing_id = embedded.get("workoutId")
+        if existing_id == skip_workout_id:
+            continue
+        conflicts.append(
+            {
+                "schedule_id": row.get("workoutScheduleId"),
+                "workout_id": existing_id,
+                "name": embedded.get("workoutName"),
+                "sport": (embedded.get("sportType") or {}).get("sportTypeKey"),
+            }
+        )
+    return conflicts
+
+
+def _publish_workout(
+    client: Any, payload: dict[str, Any], name: str, day: str, steps_count: int
+) -> dict[str, Any]:
+    """Upload a template and put it on the calendar, reporting what is there.
+
+    `conflicts` lists the sessions already on that day before this one, excluding
+    the template just uploaded. `schedule_id_note` says it may not be usable
+    immediately: Garmin indexes a new schedule asynchronously, so an immediate
+    `garmin_delete_workout` can answer 404 until the index catches up.
+    """
+    upload_resp = client.upload_workout(payload)
+    workout_id = upload_resp.get("workoutId") if isinstance(upload_resp, dict) else None
+    if not workout_id:
+        return {"error": f"Failed to upload workout: {upload_resp}"}
+
+    conflicts = _conflicts_on(client, day, skip_workout_id=workout_id)
+
+    sched_resp = client.schedule_workout(workout_id, day)
+    sched_id = sched_resp.get("workoutScheduleId") if isinstance(sched_resp, dict) else None
+
+    return {
+        "ok": True,
+        "workout_id": workout_id,
+        "schedule_id": sched_id,
+        "name": name,
+        "date": day,
+        "steps_count": steps_count,
+        "conflicts": conflicts,
+        "schedule_id_note": (
+            "Garmin indexes a new schedule asynchronously; if an immediate "
+            "garmin_delete_workout answers 404, wait and retry with this "
+            "schedule_id, or read back with garmin_scheduled_workouts."
+        ),
+    }
+
+
 def schedule_running_workout(
     name: str,
     date: str,
@@ -331,22 +402,7 @@ def schedule_running_workout(
 
     client = get_client()
     try:
-        upload_resp = client.upload_workout(workout_payload)
-        workout_id = upload_resp.get("workoutId") if isinstance(upload_resp, dict) else None
-        if not workout_id:
-            return {"error": f"Failed to upload workout: {upload_resp}"}
-
-        sched_resp = client.schedule_workout(workout_id, date[:10])
-        sched_id = sched_resp.get("workoutScheduleId") if isinstance(sched_resp, dict) else None
-
-        return {
-            "ok": True,
-            "workout_id": workout_id,
-            "schedule_id": sched_id,
-            "name": name,
-            "date": date[:10],
-            "steps_count": len(steps),
-        }
+        return _publish_workout(client, workout_payload, name, date[:10], len(steps))
     except Exception as e:
         return {"error": f"Failed to schedule workout: {e}"}
 
@@ -365,7 +421,9 @@ def delete_workout(
         schedule_id: The `workoutScheduleId` returned by
             garmin_schedule_running_workout / garmin_schedule_cycling_workout.
             This is not the calendar entry id that garmin_training_plan reports
-            as `calendar_item_id`; Garmin answers 404 for that one.
+            as `calendar_item_id`; Garmin answers 404 for that one. An id read
+            back earlier can also be rejected after Garmin reindexes, in which
+            case re-read with garmin_scheduled_workouts and retry.
     """
     wid: int | None = None
     sid: int | None = None
@@ -381,20 +439,31 @@ def delete_workout(
         return {"error": "Provide at least one of workout_id or schedule_id"}
 
     client = get_client()
+    done: list[str] = []
     try:
         if sid is not None:
             client.unschedule_workout(sid)
+            done.append("unscheduled")
         if wid is not None:
             client.delete_workout(wid)
-        return {
-            "ok": True,
-            "workout_id": wid,
-            "schedule_id": sid,
-            "unscheduled": sid is not None,
-            "deleted": wid is not None,
-        }
+            done.append("deleted")
     except Exception as e:
-        return {"error": f"Failed to delete workout: {e}"}
+        return {
+            "error": f"Failed to delete workout: {e}",
+            "completed": done,
+            "attempted": {"workout_id": wid, "schedule_id": sid},
+            "hint": "A 404 here usually means the schedule id is stale or not yet "
+            "indexed: re-read with garmin_scheduled_workouts and retry, and use "
+            "the workoutScheduleId from a schedule response rather than a "
+            "calendar entry id.",
+        }
+    return {
+        "ok": True,
+        "workout_id": wid,
+        "schedule_id": sid,
+        "unscheduled": sid is not None,
+        "deleted": wid is not None,
+    }
 
 def _build_cycling_step(
     step_order: int,
@@ -626,21 +695,6 @@ def schedule_cycling_workout(
     }
 
     try:
-        upload_resp = client.upload_workout(workout_payload)
-        workout_id = upload_resp.get("workoutId") if isinstance(upload_resp, dict) else None
-        if not workout_id:
-            return {"error": f"Failed to upload cycling workout: {upload_resp}"}
-
-        sched_resp = client.schedule_workout(workout_id, date[:10])
-        sched_id = sched_resp.get("workoutScheduleId") if isinstance(sched_resp, dict) else None
-
-        return {
-            "ok": True,
-            "workout_id": workout_id,
-            "schedule_id": sched_id,
-            "name": name,
-            "date": date[:10],
-            "steps_count": len(steps),
-        }
+        return _publish_workout(client, workout_payload, name, date[:10], len(steps))
     except Exception as e:
         return {"error": f"Failed to schedule cycling workout: {e}"}

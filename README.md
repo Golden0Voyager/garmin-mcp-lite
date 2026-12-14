@@ -509,6 +509,15 @@ python test_e2e.py
   schedule service. The monthly calendar leaves `workoutScheduleId` empty on
   every entry, which is the id `garmin_delete_workout` needs — so a plan that
   could be read could not be unscheduled.
+- New: scheduling onto an occupied day reports the sessions already there in
+  `conflicts` instead of silently adding a parallel one. Two sessions a day is
+  legitimate, so it is reported rather than refused; a failed lookup leaves it
+  null (unknown) rather than claiming the day is free.
+- New: schedule responses carry `schedule_id_note` — Garmin indexes a new
+  schedule asynchronously, so an immediate delete can answer 404 until it
+  catches up.
+- Fix: a failed `garmin_delete_workout` now reports which steps completed, the
+  ids attempted, and the likely cause, instead of a bare error string.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.

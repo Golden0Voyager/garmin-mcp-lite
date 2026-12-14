@@ -147,6 +147,90 @@ class TestScheduleRunningWorkout:
         assert "error" in res
         assert "schedule endpoint 500" in res["error"]
 
+    def test_existing_sessions_on_the_day_are_reported_as_conflicts(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # A parallel session is legitimate, but it must be visible rather than
+        # silently added alongside the existing one.
+        mock_get_client.upload_workout.return_value = {"workoutId": 1009}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 3009}
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "workoutScheduleId": 8001,
+                "calendarDate": "2026-11-10",
+                "workout": {
+                    "workoutId": 9001,
+                    "workoutName": "Easy Recovery Run",
+                    "sportType": {"sportTypeKey": "running"},
+                },
+            },
+            "not an object",
+        ]
+        res = schedule_running_workout(name="Tempo", date="2026-11-10", steady_km=5.0)
+        assert res["ok"] is True
+        assert res["conflicts"] == [
+            {
+                "schedule_id": 8001,
+                "workout_id": 9001,
+                "name": "Easy Recovery Run",
+                "sport": "running",
+            }
+        ]
+        mock_get_client.get_scheduled_workouts_by_period.assert_called_once_with(
+            "2026-11-10", "2026-11-10"
+        )
+
+    def test_a_free_day_reports_no_conflicts_and_still_schedules(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1010}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 3010}
+        mock_get_client.get_scheduled_workouts_by_period.return_value = []
+        res = schedule_running_workout(name="Tempo", date="2026-11-10", steady_km=5.0)
+        assert res["ok"] is True
+        assert res["conflicts"] == []
+        mock_get_client.schedule_workout.assert_called_once_with(1010, "2026-11-10")
+
+    def test_a_failed_occupancy_lookup_schedules_without_conflicts(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # The check is advisory; an outage must not block scheduling, and must
+        # not be reported as "the day is free" either — null means unknown.
+        mock_get_client.upload_workout.return_value = {"workoutId": 1011}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 3011}
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = RuntimeError("down")
+        res = schedule_running_workout(name="Tempo", date="2026-11-10", steady_km=5.0)
+        assert res["ok"] is True
+        assert res["conflicts"] is None
+
+    def test_schedule_response_warns_about_indexing_delay(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # A just-created schedule id can 404 on immediate delete; say so instead
+        # of handing it back as if it were usable at once.
+        mock_get_client.upload_workout.return_value = {"workoutId": 1012}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 3012}
+        res = schedule_running_workout(name="Tempo", date="2026-11-10", steady_km=5.0)
+        assert "asynchronously" in res["schedule_id_note"]
+        assert "garmin_scheduled_workouts" in res["schedule_id_note"]
+
+    def test_the_uploaded_template_itself_is_not_a_conflict(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # If the schedule service already lists the new template, it is this
+        # workout, not a parallel one.
+        mock_get_client.upload_workout.return_value = {"workoutId": 1013}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 3013}
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "workoutScheduleId": 8013,
+                "calendarDate": "2026-11-10",
+                "workout": {"workoutId": 1013, "workoutName": "Tempo"},
+            }
+        ]
+        res = schedule_running_workout(name="Tempo", date="2026-11-10", steady_km=5.0)
+        assert res["conflicts"] == []
+
     def test_steady_min_with_hr_max_and_hr_zone(self, mock_get_client: MagicMock) -> None:
         mock_get_client.upload_workout.return_value = {"workoutId": 1005}
         mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2005}
@@ -226,6 +310,20 @@ class TestDeleteWorkout:
         res = delete_workout(workout_id=12345)
         assert "error" in res
         assert "delete failed" in res["error"]
+        assert res["completed"] == []
+        assert res["attempted"] == {"workout_id": 12345, "schedule_id": None}
+        assert "garmin_scheduled_workouts" in res["hint"]
+
+    def test_a_partially_applied_delete_reports_what_completed(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # Unscheduling succeeded before the template delete failed; the reply
+        # must say so, and must not claim the whole thing failed.
+        mock_get_client.delete_workout.side_effect = RuntimeError("API Error 404")
+        res = delete_workout(workout_id=12345, schedule_id=54321)
+        assert "error" in res
+        assert res["completed"] == ["unscheduled"]
+        assert res["attempted"] == {"workout_id": 12345, "schedule_id": 54321}
 
 
 class TestScheduleCyclingWorkout:
