@@ -43,7 +43,7 @@ class TestUpdateActivity:
     def test_rename_is_written_and_verified(self, mock_get_client: MagicMock) -> None:
         mock_get_client.get_activity.return_value = _stored(activityName="Easy Run")
         result = update_activity(123, name="Easy Run")
-        mock_get_client.set_activity_name.assert_called_once_with(123, "Easy Run")
+        mock_get_client.set_activity_name.assert_called_once_with("123", "Easy Run")
         assert result["updated"] == ["name"]
         assert result["verified"] is True
 
@@ -63,7 +63,7 @@ class TestUpdateActivity:
         mock_get_client.get_activity_types.return_value = _TYPES
         mock_get_client.get_activity.return_value = _stored()
         result = update_activity(123, activity_type="TRAIL_RUNNING")
-        mock_get_client.set_activity_type.assert_called_once_with(123, 2, "trail_running", 1)
+        mock_get_client.set_activity_type.assert_called_once_with("123", 2, "trail_running", 1)
         assert result["updated"] == ["activity_type"]
         assert result["verified"] is True
 
@@ -78,7 +78,7 @@ class TestUpdateActivity:
     def test_description_can_be_cleared(self, mock_get_client: MagicMock) -> None:
         mock_get_client.get_activity.return_value = _stored(description=None)
         result = update_activity(123, description="")
-        mock_get_client.set_activity_description.assert_called_once_with(123, "")
+        mock_get_client.set_activity_description.assert_called_once_with("123", "")
         # Garmin stores a cleared description as null, which is the same state.
         assert result["verified"] is True
 
