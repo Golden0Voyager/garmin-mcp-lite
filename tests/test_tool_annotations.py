@@ -43,10 +43,17 @@ class TestRegistry:
     def test_local_names_are_reads(self) -> None:
         assert LOCAL_ONLY <= READ_ONLY
 
+    def test_overwriting_a_field_counts_as_destructive(self) -> None:
+        # The old name or description is gone once the call returns; a client
+        # should be able to see that before calling.
+        annotations = annotations_for("garmin_update_activity")
+        assert annotations.readOnlyHint is False
+        assert annotations.destructiveHint is True
+
     def test_read_tools_outnumber_the_writes(self) -> None:
-        # The README's "27 read / 8 write" split is only true while this holds.
+        # The README's "27 read / 9 write" split is only true while this holds.
         assert len(READ_ONLY) == 27
-        assert len(ADDITIVE) + len(DESTRUCTIVE) == 8
+        assert len(ADDITIVE) + len(DESTRUCTIVE) == 9
 
     def test_unknown_name_is_refused(self) -> None:
         # Returning None would hand the client an "unknown risk" profile, which
