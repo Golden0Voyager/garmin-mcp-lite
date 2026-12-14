@@ -87,3 +87,30 @@ class TestGetHealthData:
         assert "stress" in result
         assert "body_battery" in result
         assert "lifestyle" in result
+
+    def test_days_window_returns_each_day_oldest_first(self) -> None:
+        result = get_health_data(metric="hrv", date="2026-12-15", days=3)
+        assert result["start"] == "2026-12-13"
+        assert result["end"] == "2026-12-15"
+        assert result["count"] == 3
+        assert [day["date"] for day in result["days"]] == [
+            "2026-12-13",
+            "2026-12-14",
+            "2026-12-15",
+        ]
+        assert result["days"][0]["hrv"]["weekly_avg"] == 52.3
+
+    def test_single_day_shape_is_unchanged_with_days_one(self) -> None:
+        # days=1 keeps the flat shape existing callers parse.
+        result = get_health_data(metric="steps", date="2026-12-15", days=1)
+        assert result["date"] == "2026-12-15"
+        assert "days" not in result
+        assert result["daily_summary"]["steps"] == 8542
+
+    def test_days_outside_the_cap_are_refused(self) -> None:
+        assert "error" in get_health_data(days=0)
+        assert "error" in get_health_data(days=15)
+        assert "error" in get_health_data(date="2026-12-15", days=-1)
+
+    def test_invalid_date_is_refused(self) -> None:
+        assert "error" in get_health_data(date="15/12/2026", days=3)
