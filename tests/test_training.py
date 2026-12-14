@@ -39,7 +39,29 @@ class TestGetTrainingPlan:
         result = get_training_plan(date="2026-12-25")
         assert result["has_workout"] is False
 
-    def test_pace_zone_mps_conversion_and_hr_targets_and_schedule_id(self, mock_get_client) -> None:
+    def test_every_workout_of_the_day_is_returned(self, mock_get_client) -> None:
+        # Two sessions on one day used to collapse to whichever came first, so a
+        # newly scheduled workout could not be read back to confirm it landed.
+        mock_get_client.get_scheduled_workouts.return_value = {
+            "calendarItems": [
+                {"date": "2026-12-15", "itemType": "workout", "workoutId": 11, "title": "Easy 7K"},
+                {"date": "2026-12-15", "itemType": "workout", "workoutId": 22, "title": "MP Primer"},
+            ]
+        }
+        mock_get_client.get_workout_by_id.side_effect = lambda wid: {
+            "workoutId": wid,
+            "workoutName": f"Workout {wid}",
+            "sportType": {"sportTypeKey": "running"},
+        }
+
+        result = get_training_plan(date="2026-12-15")
+
+        assert result["count"] == 2
+        assert [w["workout_id"] for w in result["workouts"]] == [11, 22]
+        assert result["name"] == "Workout 11"  # top level keeps the first entry
+        assert result["workouts"][1]["name"] == "Workout 22"
+
+    def test_pace_zone_mps_conversion_and_hr_targets_and_ids(self, mock_get_client) -> None:
         mock_get_client.get_scheduled_workouts.return_value = {
             "calendarItems": [
                 {
@@ -80,7 +102,11 @@ class TestGetTrainingPlan:
         }
 
         result = get_training_plan(date="2026-12-04")
-        assert result["schedule_id"] == 1844464288
+        # A calendar entry id is not a workout-schedule id: it must not pose as
+        # `schedule_id`, because delete_workout answers 404 for it.
+        assert result["schedule_id"] is None
+        assert result["calendar_item_id"] == 1844464288
+        assert "schedule_id_note" in result
         steps = result["target"]["steps"]
         assert steps[0] == {
             "step": 1,

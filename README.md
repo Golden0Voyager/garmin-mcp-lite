@@ -487,6 +487,19 @@ python test_e2e.py
 - New: `garmin_update_activity` — fix an activity's name, description or sport
   type. An unknown type is refused with the keys that exist before anything is
   written, and every field is read back because Garmin's PUT returns no body.
+- Fix: `garmin_training_plan` returned the calendar entry id as `schedule_id`,
+  but `garmin_delete_workout` sends that value to the schedule service, which
+  answers 404 — the id that unschedules is the `workoutScheduleId` from the
+  schedule call, a different id on Garmin's side. `schedule_id` now carries only
+  that id (or null, with a note saying where to get it), and the calendar entry
+  id is reported separately as `calendar_item_id`.
+- New: `garmin_training_plan` returns every workout of the day in `workouts`.
+  Only the first was returned before, so a second session — or a newly scheduled
+  workout — could not be read back, which made re-reading useless as a check
+  that a change had landed. The top-level fields still describe the first entry.
+- Note: `garmin_scheduled_workouts` documents that its `schedule_id` is valid
+  only for the call that returned it; Garmin reindexes the schedule between
+  queries, so an id kept from an earlier read can be rejected.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.

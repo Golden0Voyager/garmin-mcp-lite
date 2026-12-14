@@ -79,9 +79,21 @@ class TestEntries:
         assert first["description"] == "Steady effort."
         assert first["target"]["steps"][0]["unit"] == "min/km"
 
-    def test_schedule_id_comes_from_the_calendar_entry(self) -> None:
+    def test_schedule_id_is_the_workout_schedule_id(self) -> None:
+        # The calendar entry id (5001) is a different id and cannot unschedule;
+        # only workoutScheduleId can, so it must not be shadowed by the item id.
         first = list_scheduled_workouts()["workouts"][0]
-        assert first["schedule_id"] == 5001
+        assert first["schedule_id"] == 7001
+        assert first["calendar_item_id"] == 5001
+
+    def test_unusable_id_is_null_and_explained(self) -> None:
+        # Entry 1000 carries no workoutScheduleId: report null plus the note
+        # rather than a calendar id that would 404 in delete_workout.
+        result = list_scheduled_workouts()
+        second = result["workouts"][1]
+        assert second["schedule_id"] is None
+        assert second["calendar_item_id"] == 5002
+        assert "calendar_item_id" in result["schedule_id_note"]
 
     def test_a_wrapped_calendar_payload_is_unwrapped(self, mock_get_client: MagicMock) -> None:
         # The monthly endpoint answers with {"calendarItems": [...]}; the period
