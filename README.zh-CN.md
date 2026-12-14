@@ -468,6 +468,13 @@ python test_e2e.py
   顶层字段仍描述第一堂。
 - 说明：`garmin_scheduled_workouts` 的 `schedule_id` 只在当次调用内有效；Garmin 会在两次
   查询之间重排索引，早先查到的 id 可能被拒。
+- 修复：`garmin_scheduled_workouts` 用月度日历的键（`date` / `workoutId`）去读 period
+  接口，而 period 接口的行以 `calendarDate` 为日期键、整节课（含 steps）嵌在 `workout`
+  下——导致真实 API 上 date、workout_id、名称、sport 全为 null。现在两种形状都做归一化，
+  且自带 workout 的条目不再多发一次请求。
+- 修复：`garmin_training_plan` 现在用同次调用向 schedule 服务补 `schedule_id`。
+  月度日历在每条条目上都把 `workoutScheduleId` 留空，而这正是 `garmin_delete_workout`
+  需要的 id——于是此前能读到的计划也撤不掉。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。

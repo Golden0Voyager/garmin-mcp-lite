@@ -500,6 +500,15 @@ python test_e2e.py
 - Note: `garmin_scheduled_workouts` documents that its `schedule_id` is valid
   only for the call that returned it; Garmin reindexes the schedule between
   queries, so an id kept from an earlier read can be rejected.
+- Fix: `garmin_scheduled_workouts` read the monthly calendar's keys (`date`,
+  `workoutId`) against the period endpoint, whose rows key the day as
+  `calendarDate` and embed the whole workout under `workout`, steps included —
+  so date, workout id, name and sport came back null against the real API. Both
+  shapes are normalized now, and an embedded workout needs no second request.
+- Fix: `garmin_training_plan` fills `schedule_id` from a same-call request to the
+  schedule service. The monthly calendar leaves `workoutScheduleId` empty on
+  every entry, which is the id `garmin_delete_workout` needs — so a plan that
+  could be read could not be unscheduled.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.

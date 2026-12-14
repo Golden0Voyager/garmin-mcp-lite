@@ -68,16 +68,34 @@ class TestEntries:
 
     def test_workouts_are_sorted_by_day(self) -> None:
         result = list_scheduled_workouts()
+        # One entry is keyed `calendarDate`, the other `date`; both must sort.
         assert [w["date"] for w in result["workouts"]] == ["2026-06-19", "2026-06-22"]
 
     def test_detail_is_merged_into_the_calendar_entry(self, mock_get_client: MagicMock) -> None:
+        # The second entry carries no embedded workout, so its detail is fetched.
         mock_get_client.get_workout_by_id.side_effect = lambda wid: _detail(wid, f"Workout {wid}")
+        second = list_scheduled_workouts()["workouts"][1]
+        assert second["name"] == "Workout 1000"
+        assert second["sport"] == "running"
+        assert second["duration_min"] == 45
+        assert second["description"] == "Steady effort."
+        assert second["target"]["steps"][0]["unit"] == "min/km"
+
+    def test_period_payload_shape_is_read_without_a_detail_request(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # The period endpoint keys the day as `calendarDate` and embeds the whole
+        # workout. Reading only the monthly calendar's keys left date, workout_id,
+        # name and sport null against the real API.
         first = list_scheduled_workouts()["workouts"][0]
-        assert first["name"] == "Workout 999"
+
+        assert first["date"] == "2026-06-19"
+        assert first["workout_id"] == 999
+        assert first["name"] == "Easy Recovery Run"
         assert first["sport"] == "running"
-        assert first["duration_min"] == 45
-        assert first["description"] == "Steady effort."
         assert first["target"]["steps"][0]["unit"] == "min/km"
+        # Only the entry that carries no embedded workout needs the extra request.
+        assert [c.args[0] for c in mock_get_client.get_workout_by_id.call_args_list] == [1000]
 
     def test_schedule_id_is_the_workout_schedule_id(self) -> None:
         # The calendar entry id (5001) is a different id and cannot unschedule;
@@ -120,8 +138,8 @@ class TestEntries:
         # A scheduled workout can be deleted while still on the calendar; the
         # rest of the window must not disappear with it.
         mock_get_client.get_workout_by_id.side_effect = RuntimeError("gone")
-        first = list_scheduled_workouts()["workouts"][0]
-        assert first["name"] == "Easy Recovery Run"
-        assert first["sport"] == "running"
-        assert first["duration_min"] is None
-        assert first["target"] == {"steps": []}
+        second = list_scheduled_workouts()["workouts"][1]
+        assert second["name"] == "Tempo Run"  # the calendar's own title
+        assert second["sport"] == "running"
+        assert second["duration_min"] is None
+        assert second["target"] == {"steps": []}
