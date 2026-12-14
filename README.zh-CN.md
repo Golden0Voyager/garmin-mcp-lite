@@ -475,6 +475,11 @@ python test_e2e.py
 - 修复：`garmin_training_plan` 现在用同次调用向 schedule 服务补 `schedule_id`。
   月度日历在每条条目上都把 `workoutScheduleId` 留空，而这正是 `garmin_delete_workout`
   需要的 id——于是此前能读到的计划也撤不掉。
+- 新增：往已有排课的日期排课时，响应中的 `conflicts` 列出当天已有的课表，而不是静默并行
+  新增。同日两堂是合法场景，所以只报告不拒绝；查询失败时返回空列表，绝不冒充“当天没课”。
+- 新增：排课响应带 `schedule_id_note` —— Garmin 异步索引新排期，立即删除可能回 404。
+- 修复：`garmin_delete_workout` 失败时回执包含已完成步骤、尝试的 id 与疑似原因，
+  不再只回裸错误字符串。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
