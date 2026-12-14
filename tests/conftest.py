@@ -92,6 +92,12 @@ def _build_fake() -> MagicMock:
         },
     }
     fake.get_activity_laps.return_value = {"lapDTOs": [{"lapIndex": 1, "distance": 1000.0}]}
+    fake.get_activity_types.return_value = {
+        "activityTypes": [
+            {"typeId": 1, "typeKey": "running", "parentTypeId": 17},
+            {"typeId": 2, "typeKey": "trail_running", "parentTypeId": 1},
+        ]
+    }
     fake.get_activity_weather.return_value = {
         "temp": 26.0,
         "apparentTemp": 28.0,

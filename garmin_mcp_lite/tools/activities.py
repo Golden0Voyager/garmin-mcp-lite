@@ -178,3 +178,126 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
                 result["typed_splits"] = {"error": str(e)}
 
     return result
+
+
+def _type_entries(payload: Any) -> list[dict]:
+    """Every {typeKey, typeId, parentTypeId} record in an activity-types payload.
+
+    Garmin has answered with a bare list and with a wrapped dict across builds;
+    walking both keeps the caller from depending on which one it gets.
+    """
+    found: list[dict] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("typeKey"):
+                found.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(payload)
+    return found
+
+
+def _stored_type(detail: dict) -> str | None:
+    """The activity's type key, wherever the payload puts it."""
+    direct = (detail.get("activityType") or {}).get("typeKey")
+    if direct:
+        return str(direct)
+    nested = (detail.get("activityTypeDTO") or {}).get("typeKey")
+    return str(nested) if nested else None
+
+
+def update_activity(
+    activity_id: int | str,
+    name: str | None = None,
+    description: str | None = None,
+    activity_type: str | None = None,
+) -> dict:
+    """Rename an activity, edit its description, or correct its sport type.
+
+    A mislabelled activity was otherwise unfixable from here: the read tools
+    showed the wrong type and nothing could change it. Pass only the fields that
+    should change; an empty string clears the description.
+
+    An `activity_type` Garmin does not recognise is refused before anything is
+    written, and the reply lists the keys that do exist — silently ignoring it
+    would leave the caller believing the sport changed.
+
+    Garmin's update endpoints return no body, so every field is read back and
+    `verified` is true only when the stored value matches what was sent.
+    """
+    client = get_client()
+    # garminconnect's setters are typed for str; coerce once so every call and
+    # the echoed id agree on the type.
+    target = str(activity_id)
+
+    if name is None and description is None and activity_type is None:
+        return {"error": "Nothing to update: pass name, description, or activity_type."}
+
+    resolved_type: dict | None = None
+    if activity_type is not None:
+        entries = _type_entries(client.get_activity_types())
+        wanted = activity_type.strip().lower()
+        resolved_type = next(
+            (entry for entry in entries if str(entry.get("typeKey", "")).lower() == wanted),
+            None,
+        )
+        if resolved_type is None:
+            known = sorted({str(entry.get("typeKey")) for entry in entries if entry.get("typeKey")})
+            return {
+                "error": f"Unknown activity_type {activity_type!r}.",
+                "known_types": known,
+            }
+
+    updated: list[str] = []
+    if name is not None:
+        client.set_activity_name(target, name)
+        updated.append("name")
+    if description is not None:
+        client.set_activity_description(target, description)
+        updated.append("description")
+    if resolved_type is not None:
+        client.set_activity_type(
+            target,
+            resolved_type["typeId"],
+            resolved_type["typeKey"],
+            resolved_type["parentTypeId"],
+        )
+        updated.append("activity_type")
+
+    result: dict[str, Any] = {"activity_id": target, "updated": updated}
+    try:
+        detail = as_dict(client.get_activity(target))
+    except Exception as e:  # the write may well have landed; say so instead of failing
+        result["readback_error"] = str(e)
+        return result
+
+    expected = {
+        "name": name,
+        "description": description,
+        "activity_type": resolved_type["typeKey"] if resolved_type else None,
+    }
+    stored = {
+        "name": detail.get("activityName"),
+        "description": detail.get("description"),
+        "activity_type": _stored_type(detail),
+    }
+
+    checks = []
+    for field, wanted_value in expected.items():
+        if wanted_value is None:
+            continue
+        got = stored[field]
+        # Garmin stores a cleared description as null, which is the same state.
+        if field == "description":
+            checks.append((got or "") == wanted_value)
+        else:
+            checks.append(got == wanted_value)
+
+    result["stored"] = {field: stored[field] for field, wanted_value in expected.items() if wanted_value is not None}
+    result["verified"] = all(checks)
+    return result

@@ -57,6 +57,7 @@ _TOOLS: tuple[tuple[str, Callable[..., Any]], ...] = (
     ("garmin_status", status.get_status),
     ("garmin_activities", activities.list_activities),
     ("garmin_activity_detail", activities.get_activity_detail),
+    ("garmin_update_activity", activities.update_activity),
     ("garmin_training_plan", training.get_training_plan),
     ("garmin_training_status", training.get_training_status),
     ("garmin_scheduled_workouts", training.list_scheduled_workouts),
