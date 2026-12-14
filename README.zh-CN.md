@@ -63,7 +63,7 @@
 
 | 工具 | 功能 |
 |:---|:---|
-| `garmin_health` | 详细睡眠（分期、评分因子、入睡/起床时间、夜间 SpO2/呼吸/压力/HRV、翻身次数、身体电量变化）、生活日志完成情况、HRV、压力、身体电量、血氧、呼吸、强度分钟、步数、爬楼层、静息心率，支持 `metric` 参数定向查询 |
+| `garmin_health` | 详细睡眠（分期、评分因子、入睡/起床时间、夜间 SpO2/呼吸/压力/HRV、翻身次数、身体电量变化）、生活日志完成情况、HRV、压力、身体电量、血氧、呼吸、强度分钟、步数、爬楼层、静息心率，支持 `metric` 参数定向查询与 `days`（1–14）日期窗口 |
 | `garmin_hr_trend` | 近 7/30/90 天静息心率趋势，附完整时间序列（按日期升序，便于画图） |
 | `garmin_hrv_status` | 昨夜 HRV 状态、7 天动态基准线区间、自主神经恢复评估与训练建议 |
 | `garmin_zones` | 各运动的心率区间边界（bpm）、乳酸阈值、FTP；用于解读 `garmin_activity_detail` 的 `hrZones` |
@@ -93,7 +93,7 @@
 
 | 工具 | 功能 |
 |:---|:---|
-| `garmin_gear` | 跑鞋/自行车装备库及真实累计里程 |
+| `garmin_gear` | 跑鞋/自行车装备库及真实累计里程，支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`） |
 | `garmin_device` | 设备信息：固件版本、更新可用性、主设备状态、注册日期 |
 
 ## 快速开始
@@ -480,6 +480,10 @@ python test_e2e.py
 - 新增：排课响应带 `schedule_id_note` —— Garmin 异步索引新排期，立即删除可能回 404。
 - 修复：`garmin_delete_workout` 失败时回执包含已完成步骤、尝试的 id 与疑似原因，
   不再只回裸错误字符串。
+- 新增：`garmin_health` 支持以 `date` 为末日的 `days`（1–14）日期窗口，一次返回每日结果
+  （`days` 数组），无需逐日调用。`days=1` 保持原有单日返回形状不变。
+- 新增：`garmin_gear` 支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）；它与
+  `garmin_activity_detail` 同时输出 `distance_km` 与 `distance_used_km`（同一数值）。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
