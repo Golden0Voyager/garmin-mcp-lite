@@ -235,7 +235,9 @@ def _build_fake() -> MagicMock:
         {"calendarDate": "2026-06-22", "acuteTolerance": 45000, "acuteImpactLoad": 40000, "acuteDistance": 36000},
     ]
     fake.get_scheduled_workouts_by_period.return_value = [
-        {"date": "2026-06-19", "itemType": "workout", "workoutId": 999, "id": 5001, "title": "Easy Recovery Run", "sportTypeKey": "running"},
+        # 999 carries a workoutScheduleId (the id `delete_workout` needs); 1000
+        # does not, so both the found and the missing case stay covered.
+        {"date": "2026-06-19", "itemType": "workout", "workoutId": 999, "id": 5001, "workoutScheduleId": 7001, "title": "Easy Recovery Run", "sportTypeKey": "running"},
         {"date": "2026-06-21", "itemType": "note", "title": "Rest week note"},
         {"date": "2026-06-22", "itemType": "workout", "workoutId": 1000, "id": 5002, "title": "Tempo Run", "sportTypeKey": "running"},
     ]
