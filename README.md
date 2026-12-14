@@ -524,6 +524,8 @@ python test_e2e.py
 - New: `garmin_gear` accepts `gear_type` (`Shoes`, `Bike`, `Other`), and both it
   and `garmin_activity_detail` now expose both `distance_km` and
   `distance_used_km` for the same value.
+
+### 0.1.14
 - Fix: `garmin_delete_workout` accepts a JSON-quoted id (`'"1844464288"'`), which
   the CLI hands over verbatim and the parser used to reject as non-numeric.
 - Fix: `garmin_training_plan` leaves `schedule_id` null when one `workoutId` maps
@@ -531,6 +533,9 @@ python test_e2e.py
   answers 404.
 - Fix: the schedule-conflict list reports name and sport for rows that do not
   embed the workout, via one shared row normalizer the plan tools also use.
+- Docs: `garmin_gear`'s response shape is documented in the tool table, and the
+  Chinese changelog no longer claims `conflicts` is an empty list on a failed
+  lookup — it is null, as the code returns.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
