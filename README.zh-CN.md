@@ -459,6 +459,15 @@ python test_e2e.py
   即 `garmin_training_status` 单日数值背后的方向。
 - 新增：`garmin_update_activity` —— 修正活动的名称、备注或运动类型。未知类型会在任何写入
   之前被拒绝并列出可用类型键；Garmin 的 PUT 不返回内容，所以每个字段都会回读校验。
+- 修复：`garmin_training_plan` 曾把日历条目 id 当作 `schedule_id` 返回，但
+  `garmin_delete_workout` 会把它发给 schedule 服务，对方一律回 404 —— 能撤排的是排课时
+  返回的 `workoutScheduleId`，在 Garmin 那边是另一个 id。现在 `schedule_id` 只放这个 id
+  （取不到时为 null，并附说明去哪里取），日历条目 id 单独以 `calendar_item_id` 返回。
+- 新增：`garmin_training_plan` 用 `workouts` 数组返回当天全部课表。此前只返回第一堂，
+  同日的第二堂——或刚排进去的新课——读不回来，使“回读验收”失去意义。
+  顶层字段仍描述第一堂。
+- 说明：`garmin_scheduled_workouts` 的 `schedule_id` 只在当次调用内有效；Garmin 会在两次
+  查询之间重排索引，早先查到的 id 可能被拒。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
