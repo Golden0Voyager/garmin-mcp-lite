@@ -39,6 +39,43 @@ class TestGetTrainingPlan:
         result = get_training_plan(date="2026-12-25")
         assert result["has_workout"] is False
 
+    def test_schedule_id_is_filled_from_the_schedule_service(self) -> None:
+        # The monthly calendar leaves workoutScheduleId empty; the same-call
+        # lookup supplies the id garmin_delete_workout needs.
+        result = get_training_plan(date="2026-06-19")
+        assert result["schedule_id"] == 7001
+        assert "schedule_id_note" not in result
+
+    def test_no_lookup_when_the_calendar_already_carries_the_id(self, mock_get_client) -> None:
+        mock_get_client.get_scheduled_workouts.return_value = {
+            "calendarItems": [
+                {
+                    "date": "2026-12-15",
+                    "itemType": "workout",
+                    "workoutId": 7,
+                    "workoutScheduleId": 99,
+                    "title": "Run",
+                }
+            ]
+        }
+        result = get_training_plan(date="2026-12-15")
+        assert result["schedule_id"] == 99
+        mock_get_client.get_scheduled_workouts_by_period.assert_not_called()
+
+    def test_unresolvable_schedule_id_is_null_and_explained(self, mock_get_client) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = RuntimeError("down")
+        result = get_training_plan(date="2026-06-19")
+        assert result["schedule_id"] is None
+        assert "schedule_id_note" in result
+
+    def test_schedule_service_rows_that_are_not_objects_are_skipped(
+        self, mock_get_client
+    ) -> None:
+        # A stray entry in the schedule payload must not break the whole plan.
+        mock_get_client.get_scheduled_workouts_by_period.return_value = ["junk", None]
+        result = get_training_plan(date="2026-06-19")
+        assert result["schedule_id"] is None
+
     def test_every_workout_of_the_day_is_returned(self, mock_get_client) -> None:
         # Two sessions on one day used to collapse to whichever came first, so a
         # newly scheduled workout could not be read back to confirm it landed.
