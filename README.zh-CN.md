@@ -93,7 +93,7 @@
 
 | 工具 | 功能 |
 |:---|:---|
-| `garmin_gear` | 跑鞋/自行车装备库及真实累计里程，支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`） |
+| `garmin_gear` | 跑鞋/自行车装备库及真实累计里程，支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）。返回结构：`{"count": 2, "gear": [{"id", "name", "type", "brand", "model", "distance_km", "distance_used_km", "max_distance_km", "retired", "default"}]}`；里程读 `distance_km`（别名 `distance_used_km`），过滤匹配的是 `type` |
 | `garmin_device` | 设备信息：固件版本、更新可用性、主设备状态、注册日期 |
 
 ## 快速开始
@@ -476,7 +476,7 @@ python test_e2e.py
   月度日历在每条条目上都把 `workoutScheduleId` 留空，而这正是 `garmin_delete_workout`
   需要的 id——于是此前能读到的计划也撤不掉。
 - 新增：往已有排课的日期排课时，响应中的 `conflicts` 列出当天已有的课表，而不是静默并行
-  新增。同日两堂是合法场景，所以只报告不拒绝；查询失败时返回空列表，绝不冒充“当天没课”。
+  新增。同日两堂是合法场景，所以只报告不拒绝；查询失败时为 null（未知），绝不冒充“当天没课”。
 - 新增：排课响应带 `schedule_id_note` —— Garmin 异步索引新排期，立即删除可能回 404。
 - 修复：`garmin_delete_workout` 失败时回执包含已完成步骤、尝试的 id 与疑似原因，
   不再只回裸错误字符串。
@@ -484,6 +484,11 @@ python test_e2e.py
   （`days` 数组），无需逐日调用。`days=1` 保持原有单日返回形状不变。
 - 新增：`garmin_gear` 支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）；它与
   `garmin_activity_detail` 同时输出 `distance_km` 与 `distance_used_km`（同一数值）。
+- 修复：`garmin_delete_workout` 接受带 JSON 引号的 id（`'"1844464288"'`），
+  CLI 会原样传入，此前被当成非数字拒绝。
+- 修复：同一 `workoutId` 对应多个 schedule id 时，`garmin_training_plan` 的
+  `schedule_id` 保持 null，而不是猜一个必然 404 的 id。
+- 修复：冲突列表对未内嵌 workout 的行也能报出名称与运动类型，行归一化与计划工具共用同一实现。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。

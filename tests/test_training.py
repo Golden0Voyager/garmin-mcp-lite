@@ -68,6 +68,17 @@ class TestGetTrainingPlan:
         assert result["schedule_id"] is None
         assert "schedule_id_note" in result
 
+    def test_an_ambiguous_schedule_id_stays_null(self, mock_get_client) -> None:
+        # The same template scheduled twice on one day gives two ids for one
+        # workoutId; picking either would hand back an id that answers 404.
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {"calendarDate": "2026-06-19", "workoutScheduleId": 7001, "workout": {"workoutId": 999}},
+            {"calendarDate": "2026-06-19", "workoutScheduleId": 7002, "workout": {"workoutId": 999}},
+        ]
+        result = get_training_plan(date="2026-06-19")
+        assert result["schedule_id"] is None
+        assert "schedule_id_note" in result
+
     def test_schedule_service_rows_that_are_not_objects_are_skipped(
         self, mock_get_client
     ) -> None:

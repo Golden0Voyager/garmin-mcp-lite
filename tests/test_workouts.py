@@ -147,6 +147,21 @@ class TestScheduleRunningWorkout:
         assert "error" in res
         assert "schedule endpoint 500" in res["error"]
 
+    def test_a_conflict_without_an_embedded_workout_still_names_itself(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        # The period endpoint embeds the workout; the monthly calendar does not.
+        # Reading only the embedded shape reported null name/sport for the rest.
+        mock_get_client.upload_workout.return_value = {"workoutId": 1020}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 3020}
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {"calendarDate": "2026-11-10", "id": 7003, "workoutId": 9003, "title": "Tempo Run", "sportTypeKey": "running"}
+        ]
+        res = schedule_running_workout(name="Easy", date="2026-11-10", steady_km=5.0)
+        assert res["conflicts"] == [
+            {"schedule_id": None, "workout_id": 9003, "name": "Tempo Run", "sport": "running"}
+        ]
+
     def test_existing_sessions_on_the_day_are_reported_as_conflicts(
         self, mock_get_client: MagicMock
     ) -> None:
@@ -304,6 +319,16 @@ class TestDeleteWorkout:
         assert "Invalid workout_id" in delete_workout(workout_id="abc")["error"]
         assert "Invalid workout_id" in delete_workout(workout_id=0)["error"]
         assert "Invalid schedule_id" in delete_workout(schedule_id=-1)["error"]
+
+    def test_json_quoted_ids_are_accepted(self, mock_get_client: MagicMock) -> None:
+        # The CLI takes JSON, so an id arrives as '"1844464288"' and used to be
+        # rejected as non-numeric before it ever reached Garmin.
+        res = delete_workout(workout_id='"12345"', schedule_id="' 54321 '")
+        assert res["ok"] is True
+        assert res["workout_id"] == 12345
+        assert res["schedule_id"] == 54321
+        mock_get_client.unschedule_workout.assert_called_once_with(54321)
+        mock_get_client.delete_workout.assert_called_once_with(12345)
 
     def test_delete_workout_exception(self, mock_get_client: MagicMock) -> None:
         mock_get_client.delete_workout.side_effect = RuntimeError("delete failed")

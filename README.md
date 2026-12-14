@@ -99,7 +99,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 
 | Tool | Functionality |
 |:---|:---|
-| `garmin_gear` | Get your shoe/bike gear list and their **real cumulative mileage**. Optional `gear_type` filter (`Shoes`, `Bike`, `Other`). |
+| `garmin_gear` | Get your shoe/bike gear list and their **real cumulative mileage**. Optional `gear_type` filter (`Shoes`, `Bike`, `Other`). Response: `{"count": 2, "gear": [{"id", "name", "type", "brand", "model", "distance_km", "distance_used_km", "max_distance_km", "retired", "default"}]}` — read mileage from `distance_km` (alias `distance_used_km`), and the filter matches `type`. |
 | `garmin_device` | Get connected device info: firmware version, **update availability**, primary device status, and registration date. |
 
 ## Quickstart
@@ -524,6 +524,13 @@ python test_e2e.py
 - New: `garmin_gear` accepts `gear_type` (`Shoes`, `Bike`, `Other`), and both it
   and `garmin_activity_detail` now expose both `distance_km` and
   `distance_used_km` for the same value.
+- Fix: `garmin_delete_workout` accepts a JSON-quoted id (`'"1844464288"'`), which
+  the CLI hands over verbatim and the parser used to reject as non-numeric.
+- Fix: `garmin_training_plan` leaves `schedule_id` null when one `workoutId` maps
+  to several schedule ids, instead of guessing one and handing back an id that
+  answers 404.
+- Fix: the schedule-conflict list reports name and sport for rows that do not
+  embed the workout, via one shared row normalizer the plan tools also use.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
