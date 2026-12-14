@@ -5,7 +5,7 @@
 > 你当前正在连接一个 Garmin MCP (Model Context Protocol) 服务器。
 > 1. **数据新鲜度**：当用户询问其最近的运动或健康指标时，务必主动调用接口获取最新数据，不要使用陈旧上下文。
 > 2. **参数调优**：在调用 `garmin_activity_detail` 等工具时，使用 `fields` 参数来限制返回的载荷大小，以节省上下文窗口（例如：`["splits", "hrZones"]`）。
-> 3. **大部分只读**：23 个工具只读，8 个会写入。写入分三类：体重（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）、课表（`garmin_schedule_running_workout`、`garmin_schedule_cycling_workout`、`garmin_delete_workout`）、赛事日历（`garmin_add_event`、`garmin_delete_event`）。调用前先和用户确认，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。每个工具还带 MCP 注解，客户端不必解析这份清单就能读到 `readOnlyHint` / `destructiveHint`。
+> 3. **大部分只读**：25 个工具只读，8 个会写入。写入分三类：体重（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）、课表（`garmin_schedule_running_workout`、`garmin_schedule_cycling_workout`、`garmin_delete_workout`）、赛事日历（`garmin_add_event`、`garmin_delete_event`）。调用前先和用户确认，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。每个工具还带 MCP 注解，客户端不必解析这份清单就能读到 `readOnlyHint` / `destructiveHint`。
 > 4. **禁止索要密码**：绝对不要向用户索要他们的 Garmin 密码。身份验证已在外部通过本地 Token 安全完成。
 > 5. **区间解读**：`garmin_activity_detail` 返回的心率区间只有秒数、没有边界。判断强度前先调用 `garmin_zones` 拿到各区间 bpm 范围。
 > 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需，小米可选）是否有效，并给出失效时要跑的确切命令。它同时报告 `timezone` —— 带日期的工具据以切日的时区，以及读自哪里（`source`）；`source == "machine-local"` 表示 Garmin 没报出资料时区，日期可能差一天，别怪数据。排查认证问题前、或发现日期不对时先调它。
@@ -19,15 +19,15 @@
 
 精简版 Garmin MCP 服务器，专为耐力运动爱好者设计。
 
-提取了进行深度运动数据分析最核心的 31 个接口（涵盖跑步、骑行、游泳、潜水、力量、健康、台账及体成分数据），完美替代臃肿的 80+ 接口方案。
+提取了进行深度运动数据分析最核心的 33 个接口（涵盖跑步、骑行、游泳、潜水、力量、健康、台账及体成分数据），完美替代臃肿的 80+ 接口方案。
 
-其中 23 个只读，8 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` 向日历写入、排期或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历。
+其中 25 个只读，8 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` 向日历写入、排期或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历。
 
-## 核心工具（31 个替代 80+）
+## 核心工具（33 个替代 80+）
 
-每个工具都带 MCP 效果注解：23 个只读工具标 `readOnlyHint`，两个删除工具标
+每个工具都带 MCP 效果注解：25 个只读工具标 `readOnlyHint`，两个删除工具标
 `destructiveHint`，重复调用不改变账号状态的标 `idempotentHint`，会访问 Garmin 的标
-`openWorldHint`。客户端据此可以自动放行读取、在写入前再确认，而不是把 31 个工具一视同仁。
+`openWorldHint`。客户端据此可以自动放行读取、在写入前再确认，而不是把 33 个工具一视同仁。
 
 ### 🔧 状态自检
 
@@ -42,6 +42,7 @@
 | `garmin_activities` | 查跑步/骑行/游泳/潜水记录，支持日期/类型筛选 |
 | `garmin_activity_detail` | 单次活动详情（配速、心率区间、分段、圈数），默认附带训练负荷与有氧/无氧训练效果；可选 `fields`：`"splits"`、`"hrZones"`、`"laps"`、`"weather"`、`"gear"`、`"typedSplits"` |
 | `garmin_training_plan` | 今日/指定日期训练课表 |
+| `garmin_scheduled_workouts` | 列出 Garmin 日历上已排的课表（`days` 默认 14 天，可指定 `start`）：排课工具的读取侧，含每节课的步骤目标 |
 | `garmin_training_status` | 训练状态、VO2Max、**急性负荷与 ACWR 明细**、**四周负荷平衡及目标区间**、恢复时间、训练准备度（含因子拆解与 7 天历史）、体能年龄 |
 | `garmin_weekly_stats` | 周/月/年训练总量统计 |
 | `garmin_coach` | Garmin Coach 训练计划概览 |
@@ -79,6 +80,7 @@
 
 | 工具 | 功能 |
 |:---|:---|
+| `garmin_goals` | 读取 Garmin Connect 上的目标（`active` / `future` / `past`），含目标值、进度与剩余 —— `garmin_race_prediction` 的目标侧 |
 | `garmin_events` | 赛事日历：仅未来的比赛（按日期升序），目标距离、目标完赛时间 |
 | `garmin_add_event` | **写入**比赛或赛事到 Garmin 日历（支持目标距离、目标完赛时间、主要赛事标记、地点等） |
 | `garmin_delete_event` | **删除**指定的日历赛事（按 event_id） |
@@ -197,7 +199,7 @@ Chatbox 这类客户端从 Finder 启动，**不继承** shell 的 `PATH`，直�
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | 轮转且脱敏后的台账日志目录 |
 | `GARMIN_HEALTH_FILE` | iCloud 云盘 `garmin/weight.txt` | 苹果健康桥接快捷指令追加的文件路径 |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | 未设置 | 仅登录脚本使用，服务器本身不需要 |
-| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 23 个只读工具；8 个写入工具根本不会注册，客户端无从调用 |
+| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 25 个只读工具；8 个写入工具根本不会注册，客户端无从调用 |
 
 #### 只读模式
 
@@ -442,8 +444,12 @@ python test_e2e.py
 - 新增：每个工具声明 MCP 效果注解 —— `readOnlyHint`、`destructiveHint`、
   `idempotentHint`、`openWorldHint`，分档集中在 `tool_annotations.py`。
   `annotations_for` 遇到未登记的名字直接报错，新工具无法以“默认最保守”的画像流到客户端。
-- 新增：`GARMIN_MCP_READ_ONLY=1`（或 `--read-only`）只注册 23 个只读工具，
+- 新增：`GARMIN_MCP_READ_ONLY=1`（或 `--read-only`）只注册 25 个只读工具，
   8 个写入工具完全不提供，客户端无从调用。
+- 新增：`garmin_scheduled_workouts` —— 把日历上已排的课表读回来。此前排课工具只写不读，
+  会话既无法确认排了什么，也无法避免重复排课。
+- 新增：`garmin_goals` —— Garmin Connect 上设置的目标，含目标值、进度与剩余，
+  可与 `garmin_race_prediction` 的预测对照。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
