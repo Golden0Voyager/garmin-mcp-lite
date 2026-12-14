@@ -231,6 +231,9 @@ def update_activity(
     `verified` is true only when the stored value matches what was sent.
     """
     client = get_client()
+    # garminconnect's setters are typed for str; coerce once so every call and
+    # the echoed id agree on the type.
+    target = str(activity_id)
 
     if name is None and description is None and activity_type is None:
         return {"error": "Nothing to update: pass name, description, or activity_type."}
@@ -252,23 +255,23 @@ def update_activity(
 
     updated: list[str] = []
     if name is not None:
-        client.set_activity_name(activity_id, name)
+        client.set_activity_name(target, name)
         updated.append("name")
     if description is not None:
-        client.set_activity_description(activity_id, description)
+        client.set_activity_description(target, description)
         updated.append("description")
     if resolved_type is not None:
         client.set_activity_type(
-            activity_id,
+            target,
             resolved_type["typeId"],
             resolved_type["typeKey"],
             resolved_type["parentTypeId"],
         )
         updated.append("activity_type")
 
-    result: dict[str, Any] = {"activity_id": activity_id, "updated": updated}
+    result: dict[str, Any] = {"activity_id": target, "updated": updated}
     try:
-        detail = as_dict(client.get_activity(activity_id))
+        detail = as_dict(client.get_activity(target))
     except Exception as e:  # the write may well have landed; say so instead of failing
         result["readback_error"] = str(e)
         return result
