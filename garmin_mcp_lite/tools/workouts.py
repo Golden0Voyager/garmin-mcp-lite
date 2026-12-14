@@ -357,12 +357,15 @@ def delete_workout(
 ) -> dict[str, Any]:
     """Unschedule and/or delete a workout from Garmin Connect.
 
-    Provide `schedule_id` (calendar item id) to remove it from the calendar,
-    `workout_id` to delete the workout template from the library, or both.
+    Provide `schedule_id` to remove a workout from the calendar, `workout_id` to
+    delete the workout template from the library, or both.
 
     Args:
         workout_id: Workout template ID (from garmin_training_plan or schedule response).
-        schedule_id: Calendar schedule ID (from garmin_training_plan or schedule response).
+        schedule_id: The `workoutScheduleId` returned by
+            garmin_schedule_running_workout / garmin_schedule_cycling_workout.
+            This is not the calendar entry id that garmin_training_plan reports
+            as `calendar_item_id`; Garmin answers 404 for that one.
     """
     wid: int | None = None
     sid: int | None = None
