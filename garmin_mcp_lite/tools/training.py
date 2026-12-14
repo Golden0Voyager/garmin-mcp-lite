@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from datetime import date, timedelta
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
@@ -104,6 +105,85 @@ def get_training_plan(date: str | None = None) -> dict:
         "duration_min": int(estimated_secs) // 60 if estimated_secs else None,
         "target": _extract_target(workout),
     }
+
+
+def _scheduled_item(client: Any, item: dict) -> dict:
+    """One calendar entry, with the workout's own fields merged in when reachable."""
+    workout_id = item.get("workoutId")
+    detail: dict = {}
+    if workout_id:
+        try:
+            fetched = client.get_workout_by_id(workout_id)
+        except Exception:  # a deleted workout must not hide the rest of the week
+            fetched = None
+        if isinstance(fetched, dict):
+            detail = fetched
+
+    sport = None
+    sport_type = detail.get("sportType")
+    if isinstance(sport_type, dict):
+        sport = sport_type.get("sportTypeKey")
+    sport = sport or item.get("sportTypeKey")
+
+    duration = (
+        detail.get("estimatedDurationInSecs")
+        or item.get("estimatedDurationInSecs")
+        or item.get("estimatedDuration")
+    )
+
+    return {
+        "date": str(item.get("date") or item.get("scheduleDate") or "")[:10] or None,
+        "workout_id": workout_id,
+        "schedule_id": item.get("id") or item.get("scheduleId"),
+        "name": detail.get("workoutName") or item.get("title"),
+        "sport": sport,
+        "duration_min": int(duration) // 60 if duration else None,
+        "description": detail.get("description"),
+        "target": _extract_target(detail or item),
+    }
+
+
+def list_scheduled_workouts(days: int = 14, start: str | None = None) -> dict:
+    """List the workouts already on the Garmin calendar for a date window.
+
+    `garmin_schedule_running_workout` and `garmin_schedule_cycling_workout` can
+    put a workout on the calendar, but nothing read it back — so a session could
+    neither confirm what was scheduled nor avoid adding a duplicate. Use
+    `garmin_training_plan` for a single day; this covers a window.
+
+    `days` is the window length and `start` its first day (YYYY-MM-DD, default:
+    the account's today). Each workout carries the plan step targets in the same
+    shape `garmin_training_plan` returns.
+    """
+    client = get_client()
+    first = start or account_today(client)
+    try:
+        end_day = date.fromisoformat(first) + timedelta(days=max(days, 1) - 1)
+    except ValueError:
+        return {"error": f"Invalid start date {start!r}: expected YYYY-MM-DD."}
+    last = end_day.isoformat()
+
+    try:
+        raw = client.get_scheduled_workouts_by_period(first, last)
+    except Exception as e:
+        return {"error": str(e)}
+
+    items = as_list(raw)
+    if not items and isinstance(raw, dict):
+        items = as_list(raw.get("calendarItems"))
+
+    workouts = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        # The same calendar carries notes and goal markers; keep workouts only.
+        item_type = str(item.get("itemType") or "").lower()
+        if item_type and not any(part in item_type for part in ("workout", "training", "schedule")):
+            continue
+        workouts.append(_scheduled_item(client, item))
+
+    workouts.sort(key=lambda w: (w["date"] or "", w["name"] or ""))
+    return {"start": first, "end": last, "count": len(workouts), "workouts": workouts}
 
 
 def _readiness_for_day(client: Any, day: str) -> list[Any]:

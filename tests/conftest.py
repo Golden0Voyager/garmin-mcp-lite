@@ -19,6 +19,7 @@ _TOOL_MODULES = [
     "garmin_mcp_lite.tools.dive",
     "garmin_mcp_lite.tools.events",
     "garmin_mcp_lite.tools.gear",
+    "garmin_mcp_lite.tools.goals",
     "garmin_mcp_lite.tools.health",
     "garmin_mcp_lite.tools.healthkit",
     "garmin_mcp_lite.tools.hr_trend",
@@ -205,6 +206,30 @@ def _build_fake() -> MagicMock:
         ],
     }
     fake.get_max_metrics.return_value = [{"generic": {"vo2MaxValue": 48, "vo2MaxPreciseValue": 48.2}}]
+    fake.get_scheduled_workouts_by_period.return_value = [
+        {"date": "2026-06-19", "itemType": "workout", "workoutId": 999, "id": 5001, "title": "Easy Recovery Run", "sportTypeKey": "running"},
+        {"date": "2026-06-21", "itemType": "note", "title": "Rest week note"},
+        {"date": "2026-06-22", "itemType": "workout", "workoutId": 1000, "id": 5002, "title": "Tempo Run", "sportTypeKey": "running"},
+    ]
+
+    # -- goals --
+    fake.get_goals.return_value = [
+        {
+            "id": 1,
+            "name": "Monthly running distance",
+            "type": "DISTANCE",
+            "activityType": "running",
+            "period": "MONTHLY",
+            "startDate": "2026-06-01",
+            "endDate": "2026-06-30",
+            "active": True,
+            "completed": False,
+            "distanceInMeters": 200000.0,
+            "progress": {"percent": 42.5, "distanceInMeters": 85000.0},
+            "remaining": {"percent": 57.5, "distanceInMeters": 115000.0, "days": 11},
+        },
+        {"id": 2, "name": "Race goal", "type": "RACE", "activityType": "running"},
+    ]
     fake.get_training_status.return_value = {
         "mostRecentTrainingStatus": {
             "latestTrainingStatusData": {
