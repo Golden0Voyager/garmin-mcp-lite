@@ -53,6 +53,37 @@ def local_today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def schedule_row_fields(row: dict) -> dict[str, Any]:
+    """Normalize one schedule row, whichever of Garmin's two shapes sent it.
+
+    The monthly calendar keys the day as `date` and puts `workoutId` at the top
+    level; the period endpoint keys it as `calendarDate` and embeds the whole
+    workout under `workout`, steps included. Both readers (the plan tools and the
+    schedule-conflict check) go through here so a field one of them understands
+    is never missing from the other.
+    """
+    embedded = row.get("workout")
+    embedded = embedded if isinstance(embedded, dict) else {}
+    sport_type = embedded.get("sportType")
+    sport = (sport_type or {}).get("sportTypeKey") if isinstance(sport_type, dict) else None
+    return {
+        "date": str(row.get("date") or row.get("calendarDate") or row.get("scheduleDate") or "")[:10]
+        or None,
+        "workout_id": row.get("workoutId") or embedded.get("workoutId"),
+        "schedule_id": row.get("workoutScheduleId") or row.get("scheduleId"),
+        "calendar_item_id": row.get("id"),
+        "name": embedded.get("workoutName") or row.get("title"),
+        "sport": sport or row.get("sportTypeKey"),
+        "duration": (
+            embedded.get("estimatedDurationInSecs")
+            or row.get("estimatedDurationInSecs")
+            or row.get("estimatedDuration")
+        ),
+        "description": embedded.get("description"),
+        "embedded": embedded,
+    }
+
+
 def as_dict(value: Any) -> dict[str, Any]:
     """Return `value` when it is a dict, otherwise an empty dict.
 
