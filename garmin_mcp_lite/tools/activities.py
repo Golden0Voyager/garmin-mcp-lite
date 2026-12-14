@@ -34,12 +34,15 @@ def _gear_summary(rows: Any) -> list[dict]:
             continue
         used = item.get("distanceUsedMeters")
         max_distance = item.get("maxUsageDistanceMeters")
+        used_km = round(used / 1000, 2) if isinstance(used, (int, float)) else None
         gear.append({
             "name": item.get("name"),
             "type": item.get("gearType"),
             "brand": item.get("brand"),
             "model": item.get("model"),
-            "distance_used_km": round(used / 1000, 2) if isinstance(used, (int, float)) else None,
+            # Same value under both names: garmin_gear calls it distance_km.
+            "distance_used_km": used_km,
+            "distance_km": used_km,
             "max_distance_km": (
                 round(max_distance / 1000, 1)
                 if isinstance(max_distance, (int, float)) and max_distance

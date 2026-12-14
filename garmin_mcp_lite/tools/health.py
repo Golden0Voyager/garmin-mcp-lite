@@ -1,3 +1,5 @@
+from datetime import date as _date
+from datetime import timedelta as _timedelta
 from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
@@ -22,8 +24,9 @@ def _stage_minutes(sleep: dict, minutes_key: str, seconds_key: str) -> int | Non
 def get_health_data(
     metric: Literal["sleep", "hrv", "stress", "body_battery", "spo2", "respiration", "intensity", "steps", "lifestyle", "all"] = "all",
     date: str | None = None,
+    days: int = 1,
 ) -> dict:
-    """Get health metrics for a specific date.
+    """Get health metrics for one day, or a window ending on that day.
 
     Args:
         metric: The health metric to retrieve. Options:
@@ -40,11 +43,35 @@ def get_health_data(
                                    Garmin exposes counts and item definitions here, not the
                                    logged quantities.
                 - "all"          : All of the above combined (default).
-        date: Date in YYYY-MM-DD format. Defaults to today.
+        date: Last day of the window in YYYY-MM-DD format. Defaults to today.
+        days: Window length in days, 1 to 14. With 1 (the default) the
+            single-day shape is returned unchanged; with more, the result is
+            `{"start", "end", "count", "days": [...]}` with one single-day
+            result per day, oldest first. Each day costs one request per
+            metric, so the cap keeps a wide `all` window bounded.
     """
+    if not 1 <= days <= 14:
+        return {"error": f"Invalid days {days}: expected between 1 and 14."}
+
     client = get_client()
-    if not date:
-        date = account_today(client)
+    end = date if date is not None else account_today(client)
+
+    if days == 1:
+        return _health_for_day(client, metric, end)
+
+    try:
+        end_day = _date.fromisoformat(end)
+    except ValueError:
+        return {"error": f"Invalid date {date!r}: expected YYYY-MM-DD."}
+
+    window = [
+        _health_for_day(client, metric, (end_day - _timedelta(days=offset)).isoformat())
+        for offset in range(days - 1, -1, -1)
+    ]
+    return {"start": window[0]["date"], "end": end, "count": days, "days": window}
+
+
+def _health_for_day(client: Any, metric: str, date: str) -> dict[str, Any]:
 
     # Annotated: the initial {"date": str} alone would infer dict[str, str], but every
     # branch below assigns a nested dict, so mypy rejects the whole function without this.

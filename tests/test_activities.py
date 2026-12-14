@@ -52,6 +52,8 @@ class TestGetActivityDetail:
         assert result["weather"]["condition"] == "Partly Cloudy"
         assert result["gear"][0]["name"] == "Strong Wind 3.0 TR"
         assert result["gear"][0]["distance_used_km"] == 461.66
+        # garmin_gear calls the same value distance_km; keep both names in sync.
+        assert result["gear"][0]["distance_km"] == 461.66
 
     def test_includes_typed_splits_when_requested(self) -> None:
         result = get_activity_detail(12345, fields=["typedSplits"])

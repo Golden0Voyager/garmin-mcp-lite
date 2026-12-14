@@ -69,7 +69,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 
 | Tool | Functionality |
 |:---|:---|
-| `garmin_health` | Get comprehensive health metrics: detailed sleep (stages, score components, overnight HRV/SpO2/respiration/stress), lifestyle-log completion, HRV status, stress, body battery, **SpO2**, **respiration rate**, **intensity minutes**, **daily steps**, **floors climbed**, and resting heart rate. Supports `metric` parameter for targeted queries. |
+| `garmin_health` | Get comprehensive health metrics: detailed sleep (stages, score components, overnight HRV/SpO2/respiration/stress), lifestyle-log completion, HRV status, stress, body battery, **SpO2**, **respiration rate**, **intensity minutes**, **daily steps**, **floors climbed**, and resting heart rate. Supports `metric` for targeted queries and `days` (1–14) for a window ending on `date`. |
 | `garmin_hr_trend` | Get resting heart rate trends for the last 7/30/90 days, plus the full chronological series for charting. |
 | `garmin_hrv_status` | Get overnight HRV status, baseline range, and recovery training guidance. |
 | `garmin_zones` | Heart rate zone boundaries (bpm ranges) per sport, plus lactate threshold and FTP. Use it to interpret the `hrZones` durations returned by `garmin_activity_detail`. |
@@ -99,7 +99,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 
 | Tool | Functionality |
 |:---|:---|
-| `garmin_gear` | Get your shoe/bike gear list and their **real cumulative mileage**. |
+| `garmin_gear` | Get your shoe/bike gear list and their **real cumulative mileage**. Optional `gear_type` filter (`Shoes`, `Bike`, `Other`). |
 | `garmin_device` | Get connected device info: firmware version, **update availability**, primary device status, and registration date. |
 
 ## Quickstart
@@ -518,6 +518,12 @@ python test_e2e.py
   catches up.
 - Fix: a failed `garmin_delete_workout` now reports which steps completed, the
   ids attempted, and the likely cause, instead of a bare error string.
+- New: `garmin_health` accepts `days` (1–14) ending on `date`, returning one
+  single-day result per day in `days` instead of one call per day. `days=1`
+  keeps the single-day response unchanged.
+- New: `garmin_gear` accepts `gear_type` (`Shoes`, `Bike`, `Other`), and both it
+  and `garmin_activity_detail` now expose both `distance_km` and
+  `distance_used_km` for the same value.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
