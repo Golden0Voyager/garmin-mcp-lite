@@ -7,7 +7,7 @@
 > You are interfacing with a Garmin MCP (Model Context Protocol) server. 
 > 1. **Data Freshness**: Always query the data if the user asks about their recent workouts or health metrics.
 > 2. **Parameter Tuning**: Use the `fields` parameter in tools like `garmin_activity_detail` to limit the response payload and save context window (e.g., `["splits", "hrZones"]`).
-> 3. **Mostly Read-Only**: 17 tools read. Three write weight data (`garmin_add_body_composition`, `garmin_sync_weight`, `garmin_sync_healthkit`): confirm the numbers with the user before calling, and prefer `dry_run=true` for the syncs — there is no undo.
+> 3. **Mostly Read-Only**: 23 tools read, 8 write. The writes are weight data (`garmin_add_body_composition`, `garmin_sync_weight`, `garmin_sync_healthkit`), workouts (`garmin_schedule_running_workout`, `garmin_schedule_cycling_workout`, `garmin_delete_workout`) and calendar events (`garmin_add_event`, `garmin_delete_event`): confirm with the user before calling, and prefer `dry_run=true` for the syncs — there is no undo. Each tool also reports MCP annotations, so a client can see `readOnlyHint` / `destructiveHint` without parsing this list.
 > 4. **No Password Request**: Never ask the user for their Garmin password. Authentication is handled out-of-band via a local token.
 > 5. **Health Tip**: `garmin_health` now supports a `metric` parameter — use `"steps"`, `"sleep"`, `"hrv"`, `"spo2"`, `"body_battery"`, etc., to query specific data and save context window.
 > 6. **Zone Context**: `garmin_activity_detail` returns seconds per heart rate zone but no boundaries. Call `garmin_zones` first to get the bpm ranges before judging intensity.
@@ -27,6 +27,12 @@ It exposes **31 precisely-curated endpoints** for deep analysis of running, cycl
 23 of them read. Eight write: `garmin_add_body_composition` for a single manual weigh-in, `garmin_sync_weight` to pull them from a Xiaomi body-fat scale, `garmin_sync_healthkit` for scales whose apps write to Apple Health, `garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` to schedule and delete structured workouts on your Garmin calendar, and `garmin_add_event` / `garmin_delete_event` to manage race calendar events.
 
 ## Core Tools (31)
+
+Every tool carries MCP effect annotations: `readOnlyHint` for the 23 that change
+nothing, `destructiveHint` for the two deletes, `idempotentHint` for the calls
+that leave the account where the previous call left it, and `openWorldHint` for
+everything that talks to Garmin. A client can use them to auto-approve reads and
+ask before writes instead of treating all 31 the same.
 
 ### 🔧 Setup & Diagnosis
 
@@ -196,6 +202,18 @@ GUI clients such as Chatbox are launched from Finder and do **not** inherit your
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | Where the rotating, redacted ledger log is written. |
 | `GARMIN_HEALTH_FILE` | iCloud Drive `garmin/weight.txt` | The file the Apple Health bridge Shortcut appends to. |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | unset | Login script only. Never needed by the server itself. |
+| `GARMIN_MCP_READ_ONLY` | unset | Set to `1` to offer only the 23 read tools. The eight writes are not registered at all, so a client cannot call them. |
+
+#### Read-only mode
+
+```bash
+GARMIN_MCP_READ_ONLY=1 garmin-mcp-lite   # or: garmin-mcp-lite --read-only
+```
+
+Useful when you want the assistant to read training and health data but never
+write to the account. The switch is resolved when the tools are registered, which
+is why the flag has to be on the command line at startup rather than toggled at
+runtime.
 
 ### Daily Ledger CLI
 
@@ -441,6 +459,13 @@ python test_e2e.py
   unreadable, garminconnect substitutes the machine's zone without saying so and
   every date default drifts with it; `source` turns that silent substitution into
   a field the assistant can check.
+- New: every tool now declares MCP effect annotations — `readOnlyHint`,
+  `destructiveHint`, `idempotentHint` and `openWorldHint` — from the split kept in
+  `tool_annotations.py`. `annotations_for` refuses a name it does not know, so a
+  new tool cannot reach a client with an implicit "assume the worst" profile.
+- New: `GARMIN_MCP_READ_ONLY=1` (or `--read-only`) registers only the 23 tools
+  that change nothing. The eight writes are never offered, so a client cannot
+  call them at all.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.

@@ -1,7 +1,12 @@
+import os
+import sys
+from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from garmin_mcp_lite.tool_annotations import annotations_for
 from garmin_mcp_lite.tools import (
     activities,
     body,
@@ -44,37 +49,78 @@ mcp = FastMCP("garmin-mcp-lite")
 # built lazily inside run(), so assigning the attribute here is sufficient.
 mcp._mcp_server.version = _package_version()
 
-mcp.add_tool(status.get_status, name="garmin_status")
-mcp.add_tool(activities.list_activities, name="garmin_activities")
-mcp.add_tool(activities.get_activity_detail, name="garmin_activity_detail")
-mcp.add_tool(training.get_training_plan, name="garmin_training_plan")
-mcp.add_tool(training.get_training_status, name="garmin_training_status")
-mcp.add_tool(health.get_health_data, name="garmin_health")
-mcp.add_tool(gear.get_gear_list, name="garmin_gear")
-mcp.add_tool(device.get_device_info, name="garmin_device")
-mcp.add_tool(hr_trend.get_hr_trend, name="garmin_hr_trend")
-mcp.add_tool(weekly_stats.get_weekly_stats, name="garmin_weekly_stats")
-mcp.add_tool(coach.get_coach_plans, name="garmin_coach")
-mcp.add_tool(events.get_events, name="garmin_events")
-mcp.add_tool(events.add_event, name="garmin_add_event")
-mcp.add_tool(events.delete_event, name="garmin_delete_event")
-mcp.add_tool(workouts.schedule_running_workout, name="garmin_schedule_running_workout")
-mcp.add_tool(workouts.schedule_cycling_workout, name="garmin_schedule_cycling_workout")
-mcp.add_tool(workouts.delete_workout, name="garmin_delete_workout")
-mcp.add_tool(cycling.get_cycling_power, name="garmin_cycling_power")
-mcp.add_tool(strength.get_strength_analysis, name="garmin_strength_analysis")
-mcp.add_tool(challenges.get_challenges, name="garmin_challenges")
-mcp.add_tool(race_prediction.get_race_prediction, name="garmin_race_prediction")
-mcp.add_tool(records.get_personal_records, name="garmin_personal_records")
-mcp.add_tool(records.get_fastest_splits, name="garmin_fastest_splits")
-mcp.add_tool(zones.get_zones, name="garmin_zones")
-mcp.add_tool(body.get_body_composition, name="garmin_body_composition")
-mcp.add_tool(body.add_body_composition, name="garmin_add_body_composition")
-mcp.add_tool(weight_sync.sync_weight, name="garmin_sync_weight")
-mcp.add_tool(healthkit.sync_healthkit, name="garmin_sync_healthkit")
-mcp.add_tool(hrv.get_hrv_status, name="garmin_hrv_status")
-mcp.add_tool(dive.get_dive_logs, name="garmin_dive_logs")
-mcp.add_tool(ledger.read_ledger, name="garmin_ledger_read")
+#: The public tool list, in the order clients see it. `tests/test_server.py`
+#: pins these names, because they are the contract a client calls.
+_TOOLS: tuple[tuple[str, Callable[..., Any]], ...] = (
+    ("garmin_status", status.get_status),
+    ("garmin_activities", activities.list_activities),
+    ("garmin_activity_detail", activities.get_activity_detail),
+    ("garmin_training_plan", training.get_training_plan),
+    ("garmin_training_status", training.get_training_status),
+    ("garmin_health", health.get_health_data),
+    ("garmin_gear", gear.get_gear_list),
+    ("garmin_device", device.get_device_info),
+    ("garmin_hr_trend", hr_trend.get_hr_trend),
+    ("garmin_weekly_stats", weekly_stats.get_weekly_stats),
+    ("garmin_coach", coach.get_coach_plans),
+    ("garmin_events", events.get_events),
+    ("garmin_add_event", events.add_event),
+    ("garmin_delete_event", events.delete_event),
+    ("garmin_schedule_running_workout", workouts.schedule_running_workout),
+    ("garmin_schedule_cycling_workout", workouts.schedule_cycling_workout),
+    ("garmin_delete_workout", workouts.delete_workout),
+    ("garmin_cycling_power", cycling.get_cycling_power),
+    ("garmin_strength_analysis", strength.get_strength_analysis),
+    ("garmin_challenges", challenges.get_challenges),
+    ("garmin_race_prediction", race_prediction.get_race_prediction),
+    ("garmin_personal_records", records.get_personal_records),
+    ("garmin_fastest_splits", records.get_fastest_splits),
+    ("garmin_zones", zones.get_zones),
+    ("garmin_body_composition", body.get_body_composition),
+    ("garmin_add_body_composition", body.add_body_composition),
+    ("garmin_sync_weight", weight_sync.sync_weight),
+    ("garmin_sync_healthkit", healthkit.sync_healthkit),
+    ("garmin_hrv_status", hrv.get_hrv_status),
+    ("garmin_dive_logs", dive.get_dive_logs),
+    ("garmin_ledger_read", ledger.read_ledger),
+)
+
+#: Offer only the tools that change nothing, for a client that should never be
+#: able to write to the account.
+READ_ONLY_ENV = "GARMIN_MCP_READ_ONLY"
+
+_TRUTHY = ("1", "true", "yes")
+
+
+def _read_only_requested() -> bool:
+    """Whether this process asked for the read-only tool set.
+
+    Resolved while the module is imported, because that is when the tools are
+    registered: a flag parsed inside `main()` would arrive after the list is
+    already built.
+    """
+    if os.environ.get(READ_ONLY_ENV, "").strip().lower() in _TRUTHY:
+        return True
+    return "--read-only" in sys.argv
+
+
+def register_tools(target: FastMCP = mcp, *, read_only: bool | None = None) -> None:
+    """Register every tool with its effect annotations.
+
+    With `read_only`, the additive and destructive tools are left out entirely —
+    a client cannot call what it was never offered, which is stronger than
+    refusing at call time.
+    """
+    if read_only is None:
+        read_only = _read_only_requested()
+    for name, fn in _TOOLS:
+        annotations = annotations_for(name)
+        if read_only and not annotations.readOnlyHint:
+            continue
+        target.add_tool(fn, name=name, annotations=annotations)
+
+
+register_tools()
 
 
 def main():
