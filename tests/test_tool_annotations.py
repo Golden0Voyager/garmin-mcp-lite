@@ -44,8 +44,8 @@ class TestRegistry:
         assert LOCAL_ONLY <= READ_ONLY
 
     def test_read_tools_outnumber_the_writes(self) -> None:
-        # The README's "23 read / 8 write" split is only true while this holds.
-        assert len(READ_ONLY) == 23
+        # The README's "25 read / 8 write" split is only true while this holds.
+        assert len(READ_ONLY) == 25
         assert len(ADDITIVE) + len(DESTRUCTIVE) == 8
 
     def test_unknown_name_is_refused(self) -> None:
