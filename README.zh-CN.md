@@ -5,7 +5,7 @@
 > 你当前正在连接一个 Garmin MCP (Model Context Protocol) 服务器。
 > 1. **数据新鲜度**：当用户询问其最近的运动或健康指标时，务必主动调用接口获取最新数据，不要使用陈旧上下文。
 > 2. **参数调优**：在调用 `garmin_activity_detail` 等工具时，使用 `fields` 参数来限制返回的载荷大小，以节省上下文窗口（例如：`["splits", "hrZones"]`）。
-> 3. **大部分只读**：17 个工具只读；三个会写入体重数据（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）。调用前先和用户确认数字，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。
+> 3. **大部分只读**：23 个工具只读，8 个会写入。写入分三类：体重（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）、课表（`garmin_schedule_running_workout`、`garmin_schedule_cycling_workout`、`garmin_delete_workout`）、赛事日历（`garmin_add_event`、`garmin_delete_event`）。调用前先和用户确认，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。每个工具还带 MCP 注解，客户端不必解析这份清单就能读到 `readOnlyHint` / `destructiveHint`。
 > 4. **禁止索要密码**：绝对不要向用户索要他们的 Garmin 密码。身份验证已在外部通过本地 Token 安全完成。
 > 5. **区间解读**：`garmin_activity_detail` 返回的心率区间只有秒数、没有边界。判断强度前先调用 `garmin_zones` 拿到各区间 bpm 范围。
 > 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需，小米可选）是否有效，并给出失效时要跑的确切命令。它同时报告 `timezone` —— 带日期的工具据以切日的时区，以及读自哪里（`source`）；`source == "machine-local"` 表示 Garmin 没报出资料时区，日期可能差一天，别怪数据。排查认证问题前、或发现日期不对时先调它。
@@ -24,6 +24,10 @@
 其中 23 个只读，8 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` 向日历写入、排期或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历。
 
 ## 核心工具（31 个替代 80+）
+
+每个工具都带 MCP 效果注解：23 个只读工具标 `readOnlyHint`，两个删除工具标
+`destructiveHint`，重复调用不改变账号状态的标 `idempotentHint`，会访问 Garmin 的标
+`openWorldHint`。客户端据此可以自动放行读取、在写入前再确认，而不是把 31 个工具一视同仁。
 
 ### 🔧 状态自检
 
@@ -193,6 +197,15 @@ Chatbox 这类客户端从 Finder 启动，**不继承** shell 的 `PATH`，直�
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | 轮转且脱敏后的台账日志目录 |
 | `GARMIN_HEALTH_FILE` | iCloud 云盘 `garmin/weight.txt` | 苹果健康桥接快捷指令追加的文件路径 |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | 未设置 | 仅登录脚本使用，服务器本身不需要 |
+| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 23 个只读工具；8 个写入工具根本不会注册，客户端无从调用 |
+
+#### 只读模式
+
+```bash
+GARMIN_MCP_READ_ONLY=1 garmin-mcp-lite   # 或：garmin-mcp-lite --read-only
+```
+
+适合"只让助手读训练与健康数据、绝不写账号"的场景。该开关在注册工具时解析，因此只能在启动时用命令行参数，不能在运行中切换。
 
 ### 每日台账 CLI
 
@@ -426,6 +439,11 @@ python test_e2e.py
 - 新增：`garmin_status` 现在同时报告 `timezone` —— Garmin 据以切日的时区，以及读自哪里（`source`）。
   资料时区读不到时，garminconnect 会不声不响地换成机器时区，所有默认日期随之偏移；
   `source` 把这个静默替换变成 agent 能检查的字段。
+- 新增：每个工具声明 MCP 效果注解 —— `readOnlyHint`、`destructiveHint`、
+  `idempotentHint`、`openWorldHint`，分档集中在 `tool_annotations.py`。
+  `annotations_for` 遇到未登记的名字直接报错，新工具无法以“默认最保守”的画像流到客户端。
+- 新增：`GARMIN_MCP_READ_ONLY=1`（或 `--read-only`）只注册 23 个只读工具，
+  8 个写入工具完全不提供，客户端无从调用。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
