@@ -1,4 +1,4 @@
-from garmin_mcp_lite.onboarding import probe_garmin, probe_xiaomi
+from garmin_mcp_lite.onboarding import probe_garmin, probe_timezone, probe_xiaomi
 
 
 def get_status() -> dict:
@@ -17,6 +17,12 @@ def get_status() -> dict:
     Xiaomi token is a normal configuration for anyone without the scale — it is
     reported as `xiaomi.ok == false` and only makes `garmin_sync_weight`
     unavailable, so it is not an incomplete setup.
+
+    `timezone` names the clock the date-based tools key their days by:
+    `source == "garmin-profile"` means Garmin reports the account's zone in
+    `name`, while `source == "machine-local"` means that lookup failed and the
+    days follow `machine_offset` instead, off by one near midnight. Check it when
+    a date-scoped tool returns a neighbouring day.
     """
     garmin = probe_garmin()
     xiaomi = probe_xiaomi()
@@ -24,4 +30,5 @@ def get_status() -> dict:
         "garmin": garmin,
         "xiaomi": xiaomi,
         "garmin_ready": bool(garmin["ok"]),
+        "timezone": probe_timezone(),
     }
