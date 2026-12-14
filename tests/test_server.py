@@ -25,6 +25,8 @@ EXPECTED_TOOLS: dict[str, tuple[str, str]] = {
     "garmin_training_plan": ("training", "get_training_plan"),
     "garmin_training_status": ("training", "get_training_status"),
     "garmin_scheduled_workouts": ("training", "list_scheduled_workouts"),
+    "garmin_training_load_trend": ("trends", "training_load_trend"),
+    "garmin_performance_trend": ("trends", "performance_trend"),
     "garmin_health": ("health", "get_health_data"),
     "garmin_gear": ("gear", "get_gear_list"),
     "garmin_device": ("device", "get_device_info"),

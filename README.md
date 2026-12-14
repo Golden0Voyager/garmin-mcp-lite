@@ -7,7 +7,7 @@
 > You are interfacing with a Garmin MCP (Model Context Protocol) server. 
 > 1. **Data Freshness**: Always query the data if the user asks about their recent workouts or health metrics.
 > 2. **Parameter Tuning**: Use the `fields` parameter in tools like `garmin_activity_detail` to limit the response payload and save context window (e.g., `["splits", "hrZones"]`).
-> 3. **Mostly Read-Only**: 25 tools read, 8 write. The writes are weight data (`garmin_add_body_composition`, `garmin_sync_weight`, `garmin_sync_healthkit`), workouts (`garmin_schedule_running_workout`, `garmin_schedule_cycling_workout`, `garmin_delete_workout`) and calendar events (`garmin_add_event`, `garmin_delete_event`): confirm with the user before calling, and prefer `dry_run=true` for the syncs — there is no undo. Each tool also reports MCP annotations, so a client can see `readOnlyHint` / `destructiveHint` without parsing this list.
+> 3. **Mostly Read-Only**: 27 tools read, 8 write. The writes are weight data (`garmin_add_body_composition`, `garmin_sync_weight`, `garmin_sync_healthkit`), workouts (`garmin_schedule_running_workout`, `garmin_schedule_cycling_workout`, `garmin_delete_workout`) and calendar events (`garmin_add_event`, `garmin_delete_event`): confirm with the user before calling, and prefer `dry_run=true` for the syncs — there is no undo. Each tool also reports MCP annotations, so a client can see `readOnlyHint` / `destructiveHint` without parsing this list.
 > 4. **No Password Request**: Never ask the user for their Garmin password. Authentication is handled out-of-band via a local token.
 > 5. **Health Tip**: `garmin_health` now supports a `metric` parameter — use `"steps"`, `"sleep"`, `"hrv"`, `"spo2"`, `"body_battery"`, etc., to query specific data and save context window.
 > 6. **Zone Context**: `garmin_activity_detail` returns seconds per heart rate zone but no boundaries. Call `garmin_zones` first to get the bpm ranges before judging intensity.
@@ -22,17 +22,17 @@
 
 A lightweight Garmin Model Context Protocol (MCP) server, designed specifically for endurance athletes.
 
-It exposes **33 precisely-curated endpoints** for deep analysis of running, cycling, swimming, diving, strength, and health data — replacing bulky 80+ endpoint alternatives with a clean, focused toolset.
+It exposes **35 precisely-curated endpoints** for deep analysis of running, cycling, swimming, diving, strength, and health data — replacing bulky 80+ endpoint alternatives with a clean, focused toolset.
 
-25 of them read. Eight write: `garmin_add_body_composition` for a single manual weigh-in, `garmin_sync_weight` to pull them from a Xiaomi body-fat scale, `garmin_sync_healthkit` for scales whose apps write to Apple Health, `garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` to schedule and delete structured workouts on your Garmin calendar, and `garmin_add_event` / `garmin_delete_event` to manage race calendar events.
+27 of them read. Eight write: `garmin_add_body_composition` for a single manual weigh-in, `garmin_sync_weight` to pull them from a Xiaomi body-fat scale, `garmin_sync_healthkit` for scales whose apps write to Apple Health, `garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` to schedule and delete structured workouts on your Garmin calendar, and `garmin_add_event` / `garmin_delete_event` to manage race calendar events.
 
-## Core Tools (33)
+## Core Tools (35)
 
-Every tool carries MCP effect annotations: `readOnlyHint` for the 25 that change
+Every tool carries MCP effect annotations: `readOnlyHint` for the 27 that change
 nothing, `destructiveHint` for the two deletes, `idempotentHint` for the calls
 that leave the account where the previous call left it, and `openWorldHint` for
 everything that talks to Garmin. A client can use them to auto-approve reads and
-ask before writes instead of treating all 33 the same.
+ask before writes instead of treating all 35 the same.
 
 ### 🔧 Setup & Diagnosis
 
@@ -48,6 +48,8 @@ ask before writes instead of treating all 33 the same.
 | `garmin_activity_detail` | Get single activity details (pace, heart rate zones, splits, laps) plus training load and aerobic/anaerobic training effect. Optional `fields`: `"splits"`, `"hrZones"`, `"laps"`, `"weather"`, `"gear"`, `"typedSplits"`. |
 | `garmin_training_plan` | Get today's or a specific date's scheduled training workout. |
 | `garmin_scheduled_workouts` | List the workouts already on your Garmin calendar for a window (`days`, default 14, from `start` or the account's today) — the read side of the schedule tools, with each workout's step targets. |
+| `garmin_training_load_trend` | Daily acute and chronic training load with the acute:chronic ratio (`days`, default 28, capped at 90). These are Garmin's own weekly-scale loads, not TrainingPeaks CTL/ATL. A day whose record was carried forward from an earlier sync is skipped rather than relabelled. |
+| `garmin_performance_trend` | How the fitness scores are moving: `endurance` (0-100 plus Garmin's level), `hill`, and `running_tolerance` in kilometres, or `all`; `weeks` defaults to 12. |
 | `garmin_training_status` | Get training status, VO2Max, **acute load with ACWR detail**, **4-week load balance against target ranges**, recovery time, training readiness with factor breakdown and 7-day history, and fitness age. |
 | `garmin_weekly_stats` | Get weekly/monthly/yearly training volume statistics. |
 | `garmin_coach` | Overview of current Garmin Coach training plans. |
@@ -204,7 +206,7 @@ GUI clients such as Chatbox are launched from Finder and do **not** inherit your
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | Where the rotating, redacted ledger log is written. |
 | `GARMIN_HEALTH_FILE` | iCloud Drive `garmin/weight.txt` | The file the Apple Health bridge Shortcut appends to. |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | unset | Login script only. Never needed by the server itself. |
-| `GARMIN_MCP_READ_ONLY` | unset | Set to `1` to offer only the 25 read tools. The eight writes are not registered at all, so a client cannot call them. |
+| `GARMIN_MCP_READ_ONLY` | unset | Set to `1` to offer only the 27 read tools. The eight writes are not registered at all, so a client cannot call them. |
 
 #### Read-only mode
 
@@ -465,7 +467,7 @@ python test_e2e.py
   `destructiveHint`, `idempotentHint` and `openWorldHint` — from the split kept in
   `tool_annotations.py`. `annotations_for` refuses a name it does not know, so a
   new tool cannot reach a client with an implicit "assume the worst" profile.
-- New: `GARMIN_MCP_READ_ONLY=1` (or `--read-only`) registers only the 25 tools
+- New: `GARMIN_MCP_READ_ONLY=1` (or `--read-only`) registers only the 27 tools
   that change nothing. The eight writes are never offered, so a client cannot
   call them at all.
 - New: `garmin_scheduled_workouts` — read back what is already on the calendar.
@@ -473,6 +475,13 @@ python test_e2e.py
   neither confirm what was planned nor avoid adding a duplicate.
 - New: `garmin_goals` — the goals set on Garmin Connect with target, progress and
   remainder, so a `garmin_race_prediction` can be read against the goal.
+- New: `garmin_training_load_trend` — daily acute/chronic load and their ratio,
+  in Garmin's own weekly-scale units rather than a rescaled TrainingPeaks TSB.
+  A day whose record was carried forward from an earlier sync is skipped instead
+  of being relabelled as today.
+- New: `garmin_performance_trend` — endurance, hill and running tolerance over a
+  window: the direction behind the single-day values `garmin_training_status`
+  reports.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.

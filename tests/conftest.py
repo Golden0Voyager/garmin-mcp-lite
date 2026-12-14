@@ -29,6 +29,7 @@ _TOOL_MODULES = [
     "garmin_mcp_lite.tools.records",
     "garmin_mcp_lite.tools.strength",
     "garmin_mcp_lite.tools.training",
+    "garmin_mcp_lite.tools.trends",
     "garmin_mcp_lite.tools.weekly_stats",
     "garmin_mcp_lite.tools.weight_sync",
     "garmin_mcp_lite.tools.workouts",
@@ -206,6 +207,27 @@ def _build_fake() -> MagicMock:
         ],
     }
     fake.get_max_metrics.return_value = [{"generic": {"vo2MaxValue": 48, "vo2MaxPreciseValue": 48.2}}]
+    fake.get_endurance_score.return_value = {
+        "avg": 5200,
+        "max": 6100,
+        "enduranceScoreDTO": {"calendarDate": "2026-06-20", "overallScore": 5400, "classification": 3},
+        "groupMap": {
+            "2026-06-01": {"groupAverage": 5000, "groupMax": 5600},
+            "2026-06-08": {"groupAverage": 5200, "groupMax": 6100},
+        },
+    }
+    fake.get_hill_score.return_value = {
+        "periodAvgScore": {"2026-06": 62},
+        "maxScore": 71,
+        "hillScoreDTOList": [
+            {"calendarDate": "2026-06-22", "overallScore": 62, "strengthScore": 57, "enduranceScore": 67, "hillScoreClassificationId": 3},
+            {"calendarDate": "2026-06-15", "overallScore": 60, "strengthScore": 55, "enduranceScore": 65, "hillScoreClassificationId": 3},
+        ],
+    }
+    fake.get_running_tolerance.return_value = [
+        {"calendarDate": "2026-06-15", "acuteTolerance": 42000, "acuteImpactLoad": 38000, "acuteDistance": 35000},
+        {"calendarDate": "2026-06-22", "acuteTolerance": 45000, "acuteImpactLoad": 40000, "acuteDistance": 36000},
+    ]
     fake.get_scheduled_workouts_by_period.return_value = [
         {"date": "2026-06-19", "itemType": "workout", "workoutId": 999, "id": 5001, "title": "Easy Recovery Run", "sportTypeKey": "running"},
         {"date": "2026-06-21", "itemType": "note", "title": "Rest week note"},
