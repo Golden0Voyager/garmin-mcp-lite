@@ -13,9 +13,42 @@ from garmin_mcp_lite.tools._common import (
     get_first,
 )
 
+# The calendar entry id and the workout-schedule id are different ids on Garmin's
+# side. `delete_workout` sends the latter to /workout-service/schedule/{id}; the
+# former lives in the calendar service and is answered with 404 there. Say so
+# instead of handing back an id that looks right and fails.
+_SCHEDULE_ID_NOTE = (
+    "schedule_id is the workout-schedule id that garmin_delete_workout needs. "
+    "This calendar entry carries none, so it is null; use the schedule_id returned "
+    "by garmin_schedule_running_workout or garmin_schedule_cycling_workout. "
+    "calendar_item_id is the calendar's own entry id and cannot unschedule."
+)
+
+_PLAN_ENTRY_FIELDS = (
+    "workout_id",
+    "schedule_id",
+    "calendar_item_id",
+    "name",
+    "sport",
+    "duration_min",
+    "description",
+    "target",
+)
+
+
+def _is_workout_item(item: dict) -> bool:
+    """The calendar also carries notes and goal markers; keep workouts only."""
+    item_type = str(item.get("itemType") or "").lower()
+    return not item_type or any(
+        part in item_type for part in ("workout", "training", "schedule")
+    )
+
 
 def get_training_plan(date: str | None = None) -> dict:
-    """Get the scheduled training workout for a specific date.
+    """Get every workout scheduled on a specific date.
+
+    The top-level fields describe the first workout of the day; `workouts` holds
+    all of them, since a day can carry two sessions.
 
     Args:
         date: Date in YYYY-MM-DD format. Defaults to today.
@@ -35,76 +68,40 @@ def get_training_plan(date: str | None = None) -> dict:
             "message": f"Failed to fetch training plan: {e}",
         }
 
-    # Extract calendarItems from the calendar service response
-    items = calendar_resp.get("calendarItems", []) if isinstance(calendar_resp, dict) else []
-    if not items and isinstance(calendar_resp, list):
-        items = calendar_resp
+    # The monthly endpoint wraps its rows in `calendarItems`; a bare list is
+    # accepted too so the shape of the installed client does not matter.
+    items = (
+        as_list(calendar_resp.get("calendarItems"))
+        if isinstance(calendar_resp, dict)
+        else as_list(calendar_resp)
+    )
 
-    day_workouts = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    workouts = [
+        _scheduled_item(client, item)
+        for item in items
+        if isinstance(item, dict)
+        and str(item.get("date") or "").startswith(date)
+        and _is_workout_item(item)
+    ]
 
-        # Match by date
-        item_date = item.get("date", "")
-        if not item_date.startswith(date):
-            continue
-
-        # Filter by type: workout or training_plan only
-        item_type = item.get("itemType", "").lower()
-        if "workout" not in item_type and "training" not in item_type and item_type != "schedule":
-            continue
-
-        # Fetch full workout details
-        workout_id = item.get("workoutId")
-        if workout_id:
-            try:
-                # Prefer get_workout_by_id for detailed step data
-                detail = client.get_workout_by_id(workout_id)
-                # Back-fill basic fields if missing
-                if isinstance(detail, dict):
-                    if "workoutName" not in detail:
-                        detail["workoutName"] = item.get("title")
-                    if "sportType" not in detail and item.get("sportTypeKey"):
-                        detail["sportType"] = {"sportTypeKey": item.get("sportTypeKey")}
-                    if "scheduleId" not in detail and item.get("id") is not None:
-                        detail["scheduleId"] = item.get("id")
-                    day_workouts.append(detail)
-                else:
-                    day_workouts.append(item)
-            except Exception:
-                # Fall back to summary item on error
-                day_workouts.append(item)
-        else:
-            day_workouts.append(item)
-
-    if not day_workouts:
+    if not workouts:
         return {
             "date": date,
             "has_workout": False,
             "message": "No training planned for this date.",
         }
 
-    workout = day_workouts[0]
-    sport = None
-    if isinstance(workout.get("sportType"), dict):
-        sport = workout.get("sportType", {}).get("sportTypeKey")
-    elif workout.get("sportTypeKey"):
-        sport = workout.get("sportTypeKey")
-
-    estimated_secs = workout.get("estimatedDurationInSecs") or workout.get("estimatedDuration") or workout.get("duration")
-
-    return {
+    first = workouts[0]
+    result = {
         "date": date,
         "has_workout": True,
-        "workout_id": workout.get("workoutId"),
-        "schedule_id": workout.get("scheduleId") or workout.get("id"),
-        "name": workout.get("workoutName") or workout.get("title"),
-        "sport": sport,
-        "description": workout.get("description"),
-        "duration_min": int(estimated_secs) // 60 if estimated_secs else None,
-        "target": _extract_target(workout),
+        "count": len(workouts),
+        **{field: first[field] for field in _PLAN_ENTRY_FIELDS},
+        "workouts": workouts,
     }
+    if first["schedule_id"] is None:
+        result["schedule_id_note"] = _SCHEDULE_ID_NOTE
+    return result
 
 
 def _scheduled_item(client: Any, item: dict) -> dict:
@@ -134,7 +131,10 @@ def _scheduled_item(client: Any, item: dict) -> dict:
     return {
         "date": str(item.get("date") or item.get("scheduleDate") or "")[:10] or None,
         "workout_id": workout_id,
-        "schedule_id": item.get("id") or item.get("scheduleId"),
+        # The id `delete_workout` needs. The calendar's own entry id is a
+        # different id and is reported separately rather than posing as this one.
+        "schedule_id": item.get("workoutScheduleId") or item.get("scheduleId"),
+        "calendar_item_id": item.get("id"),
         "name": detail.get("workoutName") or item.get("title"),
         "sport": sport,
         "duration_min": int(duration) // 60 if duration else None,
@@ -154,6 +154,11 @@ def list_scheduled_workouts(days: int = 14, start: str | None = None) -> dict:
     `days` is the window length and `start` its first day (YYYY-MM-DD, default:
     the account's today). Each workout carries the plan step targets in the same
     shape `garmin_training_plan` returns.
+
+    Treat `schedule_id` as valid only for the call that returned it: Garmin
+    reindexes its schedule between queries, and an id saved from an earlier read
+    can be rejected. `calendar_item_id` is the calendar's own entry id and cannot
+    unschedule anything.
     """
     client = get_client()
     first = start or account_today(client)
@@ -172,18 +177,17 @@ def list_scheduled_workouts(days: int = 14, start: str | None = None) -> dict:
     if not items and isinstance(raw, dict):
         items = as_list(raw.get("calendarItems"))
 
-    workouts = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        # The same calendar carries notes and goal markers; keep workouts only.
-        item_type = str(item.get("itemType") or "").lower()
-        if item_type and not any(part in item_type for part in ("workout", "training", "schedule")):
-            continue
-        workouts.append(_scheduled_item(client, item))
+    workouts = [
+        _scheduled_item(client, item)
+        for item in items
+        if isinstance(item, dict) and _is_workout_item(item)
+    ]
 
     workouts.sort(key=lambda w: (w["date"] or "", w["name"] or ""))
-    return {"start": first, "end": last, "count": len(workouts), "workouts": workouts}
+    result = {"start": first, "end": last, "count": len(workouts), "workouts": workouts}
+    if any(w["schedule_id"] is None for w in workouts):
+        result["schedule_id_note"] = _SCHEDULE_ID_NOTE
+    return result
 
 
 def _readiness_for_day(client: Any, day: str) -> list[Any]:
