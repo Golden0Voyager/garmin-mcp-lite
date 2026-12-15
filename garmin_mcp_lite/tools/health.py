@@ -34,7 +34,7 @@ def get_health_data(
                                    SpO2, respiration, stress and restlessness.
                 - "hrv"          : HRV status, weekly average, and last-night reading.
                 - "stress"       : Average and peak stress levels.
-                - "body_battery" : Body battery charge/drain, peak, and current level.
+                - "body_battery" : Body battery charge/drain and current level.
                 - "spo2"         : Blood oxygen saturation (average, lowest, latest).
                 - "respiration"  : Respiration rate (average, min, max).
                 - "intensity"    : Weekly intensity minutes vs. goal (moderate + vigorous).
