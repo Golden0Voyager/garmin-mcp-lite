@@ -162,3 +162,21 @@ def summarize_activity(activity: dict, activity_id: int | None = None) -> dict:
         "pace": pace_from_speed(activity.get("averageSpeed")),
         "vo2max": activity.get("vO2MaxValue"),
     }
+
+
+def missing_endpoint(exc: BaseException) -> bool:
+    """Whether this failure means "the endpoint is absent", and nothing else.
+
+    Only that may degrade to a slower per-day path. A 401, a 429 or a network
+    error is a real failure: degrading would turn one failed request into ninety.
+    """
+    seen: set[int] = set()
+    link: BaseException | None = exc
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if isinstance(link, AttributeError):
+            return True
+        if getattr(getattr(link, "response", None), "status_code", None) == 404:
+            return True
+        link = link.__cause__ or link.__context__
+    return False
