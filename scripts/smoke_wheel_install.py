@@ -13,7 +13,8 @@ and hit the breakage.
 
 So this script deliberately reproduces the *lock-ignoring* path:
 
-1. build a wheel from the working tree;
+1. build a wheel from the working tree (or, with `SMOKE_WHEEL` set, take a
+   prebuilt one so the release pipeline tests the artifact it will publish);
 2. create a clean venv and install **that wheel** with no lock and no
    ``--with`` override, so dependency resolution comes only from the wheel
    metadata;
@@ -154,8 +155,19 @@ def main() -> None:
 
     workdir = Path(tempfile.mkdtemp(prefix="gmcp-smoke-"))
     try:
-        wheel = build_wheel(workdir)
-        print(f"[1/4] built {wheel.name}")
+        # A release pipeline must verify the artifact it is about to publish, not
+        # rebuild an equivalent one: set SMOKE_WHEEL to a downloaded wheel and the
+        # build step is skipped, so PyPI / Registry / the release all carry the
+        # exact bytes that were tested here.
+        prebuilt = os.environ.get("SMOKE_WHEEL")
+        if prebuilt:
+            wheel = Path(prebuilt).resolve()
+            if not wheel.is_file() or wheel.suffix != ".whl":
+                fail(f"SMOKE_WHEEL is not an existing .whl: {wheel}")
+            print(f"[1/4] using prebuilt {wheel.name}")
+        else:
+            wheel = build_wheel(workdir)
+            print(f"[1/4] built {wheel.name}")
 
         requires = parse_requires_dist(wheel)
         mcp_spec = requires.get("mcp", "")
