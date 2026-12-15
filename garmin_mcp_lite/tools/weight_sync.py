@@ -233,12 +233,13 @@ def _carries_composition(record: dict[str, Any]) -> bool:
     return any(record.get(key) is not None for key in _COMPOSITION_FIELDS)
 
 
-def _is_bridge_echo(row: _ExistingRow, weight: float) -> bool:
-    """A bare copy of this weighing that neither the user nor the scale wrote.
+def _is_bridge_echo(row: _ExistingRow, clock: float, weight: float) -> bool:
+    """A bare copy of *this* weighing that neither the user nor the scale wrote.
 
     A missing source cannot prove the row is a copy, and a row whose weight is
-    far from the scale's is some other weighing on the same day: neither is
-    deleted.
+    far from the scale's is some other weighing on the same day. The clock has
+    to be known and within the match window: a bridge row for the evening
+    weighing must not be deleted by the morning one.
     """
     stored = row["weight_kg"]
     return (
@@ -246,6 +247,8 @@ def _is_bridge_echo(row: _ExistingRow, weight: float) -> bool:
         and bool(row["source"])
         and row["source"] not in _MANUAL_SOURCES
         and row["source"] != _SCALE_SOURCE
+        and row["clock"] is not None
+        and abs(row["clock"] - clock) <= _MATCH_WINDOW_S
         and stored is not None
         and abs(float(stored) - weight) <= _BRIDGE_TOLERANCE_KG
     )
@@ -421,7 +424,7 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
         # then refused.
         echoes: list[_ExistingRow] = []
         if _carries_composition(record) and not covered:
-            echoes = [row for row in rows if _is_bridge_echo(row, float(record["weight_kg"]))]
+            echoes = [row for row in rows if _is_bridge_echo(row, clock, float(record["weight_kg"]))]
             if any(row["pk"] is None for row in echoes):
                 skipped.append(_skip(record, "a bridged row on this day has no id, so it cannot be replaced safely"))
                 continue
@@ -473,13 +476,16 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
             }
         )
 
-        # Only now, with the composition row on Garmin and verified, are the
-        # bridged copies redundant. A refused delete is reported, never fatal:
-        # the data it was standing in for is already written.
+        # Only now, with the composition row on Garmin *and confirmed*, are the
+        # bridged copies redundant. An unverified write may not have landed at
+        # all, and deleting the copy would then lose the day's only data.
+        if result.get("verified") is not True:
+            continue
         for row in echoes:
             error = _delete_row(client, day, row)
             if error is None:
                 deleted.append(_brief_row(day, row))
+                rows.remove(row)
             else:
                 failed.append(
                     {
@@ -490,6 +496,19 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
                         "error": error,
                     }
                 )
+
+        # The next weighing on this day must see what this one did, or a second
+        # write on the same day could re-delete a row that is already gone.
+        if result.get("verified") is True:
+            rows.append(
+                {
+                    "clock": clock,
+                    "has_composition": _carries_composition(record),
+                    "source": _SCALE_SOURCE,
+                    "pk": None,
+                    "weight_kg": record["weight_kg"],
+                }
+            )
 
     already = [item for item in skipped if item["reason"] == "already on Garmin"]
     summary: dict[str, Any] = {
