@@ -154,7 +154,15 @@ jobs:
           name: dist
           path: dist
       - name: Create the release
-        run: gh release create "${GITHUB_REF_NAME}" dist/* --verify-tag --generate-notes
+        # A re-run of a half-finished release must not die here: when only
+        # `verify` failed, the release for this tag already exists.
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "release ${GITHUB_REF_NAME} already exists; keeping it"
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* --verify-tag --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -181,9 +189,13 @@ jobs:
           f = next(u for u in d["urls"] if u["filename"].endswith(".whl"))
           print(f["url"], f["digests"]["sha256"])
           ')"
-          curl --fail --silent --show-error --location "$url" --output /tmp/pypi.whl
-          echo "${sha}  /tmp/pypi.whl" | sha256sum --check --strict
+          # Keep the filename PyPI serves: uv reads name-version-tag out of it and
+          # rejects a wheel renamed to pypi.whl with "Must have a version".
+          dest="$RUNNER_TEMP/$(basename "$url")"
+          curl --fail --silent --show-error --location "$url" --output "$dest"
+          echo "${sha}  $dest" | sha256sum --check --strict
+          echo "SMOKE_WHEEL=$dest" >> "$GITHUB_ENV"
           echo "PyPI wheel digest matches the JSON API"
 
       - name: Install that wheel lock-free and handshake
-        run: SMOKE_WHEEL=/tmp/pypi.whl python3 scripts/smoke_wheel_install.py
+        run: python3 scripts/smoke_wheel_install.py
