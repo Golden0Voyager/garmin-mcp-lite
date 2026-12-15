@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Golden0Voyager/garmin-mcp-lite",
   "title": "Garmin MCP Lite",
-  "description": "Garmin Connect MCP for endurance athletes: activities, health metrics, and training insights.",
+  "description": "Token-frugal Garmin Connect MCP: 36 dense tools instead of 80+, a 27-tool read-only mode, and dates from your Garmin account's clock.",
   "version": "0.1.15",
   "repository": {
     "url": "https://github.com/Golden0Voyager/garmin-mcp-lite",
