@@ -291,20 +291,20 @@ class LedgerStore:
         return json_path, markdown_path
 
 
-def read_ledger(date: str, ledger_dir: Path | None = None) -> dict[str, Any]:
+def read_ledger(date: str) -> dict[str, Any]:
     """Read a daily ledger JSON document without writing or modifying files.
 
     Args:
-        date: Ledger date in YYYY-MM-DD format.
-        ledger_dir: Optional ledger directory override; defaults to the
-            configured GARMIN_LEDGER_DIR or ~/.garmin-mcp-lite/ledger.
+        date: Ledger date in YYYY-MM-DD format. The directory comes from
+            GARMIN_LEDGER_DIR, never from the caller: a read-only tool must not
+            double as an arbitrary-JSON-file reader.
     """
     try:
         _parse_date(date)
     except argparse.ArgumentTypeError as exc:
         return {"date": date, "found": False, "error": str(exc)}
 
-    root = Path(ledger_dir) if ledger_dir is not None else _default_ledger_root()
+    root = _default_ledger_root()
     json_path = root / f"{date}.json"
     markdown_path = root / f"{date}.md"
     if not json_path.exists():

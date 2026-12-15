@@ -728,8 +728,13 @@ class TestLedgerEdgeCases:
 
 
 class TestReadLedger:
+    @pytest.fixture(autouse=True)
+    def ledger_root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The directory is configuration, not a caller parameter.
+        monkeypatch.setenv("GARMIN_LEDGER_DIR", str(tmp_path))
+
     def test_missing_date_returns_found_false(self, tmp_path: Path) -> None:
-        result = read_ledger("2026-11-27", tmp_path)
+        result = read_ledger("2026-11-27")
         assert result["found"] is False
         assert result["date"] == "2026-11-27"
         assert result["json_path"].endswith("2026-11-27.json")
@@ -739,18 +744,25 @@ class TestReadLedger:
         store.write("2026-11-27", "morning", {"date": "2026-11-27", "status": "success"})
         before = sorted(path.name for path in tmp_path.iterdir())
 
-        result = read_ledger("2026-11-27", tmp_path)
+        result = read_ledger("2026-11-27")
 
         assert result["found"] is True
         assert result["document"]["morning"]["status"] == "success"
         assert sorted(path.name for path in tmp_path.iterdir()) == before
 
     def test_invalid_date_returns_error(self, tmp_path: Path) -> None:
-        result = read_ledger("2026-1-1", tmp_path)
+        result = read_ledger("2026-1-1")
         assert result["found"] is False
         assert "YYYY-MM-DD" in result["error"]
 
+    def test_the_tool_cannot_read_another_directory(self, tmp_path: Path) -> None:
+        # The tool is read-only and local; a caller-controlled directory would
+        # turn it into an arbitrary-JSON-read primitive.
+        import inspect
+
+        assert "ledger_dir" not in inspect.signature(read_ledger).parameters
+
     def test_invalid_calendar_date_returns_error(self, tmp_path: Path) -> None:
-        result = read_ledger("2026-02-30", tmp_path)
+        result = read_ledger("2026-02-30")
         assert result["found"] is False
         assert "YYYY-MM-DD" in result["error"]

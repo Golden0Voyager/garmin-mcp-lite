@@ -18,18 +18,6 @@
       },
       "environmentVariables": [
         {
-          "name": "GARMIN_EMAIL",
-          "description": "Garmin Connect account email",
-          "isRequired": true,
-          "isSecret": true
-        },
-        {
-          "name": "GARMIN_PASSWORD",
-          "description": "Garmin Connect account password",
-          "isRequired": true,
-          "isSecret": true
-        },
-        {
           "name": "GARMIN_TOKEN_DIR",
           "description": "Directory where Garmin OAuth tokens are stored (optional)",
           "isSecret": false

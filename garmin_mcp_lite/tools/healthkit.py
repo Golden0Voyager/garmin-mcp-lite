@@ -357,7 +357,7 @@ def sync_healthkit(days: int = 30, dry_run: bool = False) -> dict:
 
     if not measurements and not skipped:
         summary["note"] = (
-            "The bridge file holds no weigh-ins in this window. Weigh in, let the 阿福 app sync to Apple "
+            "The bridge file holds no weigh-ins in this window. Weigh in, let your scale's app sync to Apple "
             "Health, then run the Shortcut (or check that its automation is enabled and the file path matches)."
         )
     return summary

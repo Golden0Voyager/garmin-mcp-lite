@@ -76,6 +76,9 @@ def get_goals(status: Literal["active", "future", "past"] = "active") -> dict:
     accumulation targets) to a request carrying the browser's fetch-metadata
     header. garminconnect sends it, so an empty list here means the account
     genuinely has no goal in that state — not that the request was dropped.
+
+    Args:
+        status: active (default), future, or past.
     """
     client = get_client()
     try:

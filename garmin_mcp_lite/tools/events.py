@@ -89,6 +89,7 @@ def get_events() -> dict:
 
         target = as_dict(event.get("completionTarget"))
         upcoming.append((event_day, {
+            "event_id": event.get("id"),
             "name": event.get("eventName"),
             "date": event.get("date"),
             "type": event.get("eventType"),

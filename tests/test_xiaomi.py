@@ -668,7 +668,7 @@ class TestLogin:
         login.session.get.return_value = FakeResponse("png-bytes")
         login.session.get.return_value.cookies = {"ick": "the-ick"}
         target = tmp_dir / "captcha.png"
-        monkeypatch.setattr(xiaomi, "CAPTCHA_PATH", target)
+        monkeypatch.setattr(xiaomi, "_captcha_file", lambda: target)
 
         path = login._show_captcha("/captcha?x=1")
 
@@ -678,5 +678,75 @@ class TestLogin:
         # serviceLoginAuth2 call is rejected even with the right code.
         assert login._auth["ick"] == "the-ick"
 
+    def test_the_captcha_path_is_private_and_random(self) -> None:
+        # A fixed /tmp path can be pre-created as a symlink by another user.
+        first = xiaomi._captcha_file()
+        second = xiaomi._captcha_file()
+
+        assert first != second
+        assert oct(os.stat(first.parent).st_mode)[-3:] == "700"
+
     def test_device_id_is_sixteen_chars(self) -> None:
         assert len(xiaomi._device_id()) == 16
+
+
+class TestCredentialHygiene:
+    def test_the_token_file_is_private_from_the_first_byte(self, tmp_dir, monkeypatch) -> None:
+        # Writing then chmodding leaves a window where the file is world-readable.
+        # The parent directory must be private too.
+        path = tmp_dir / "nested" / "xiaomi.json"
+        monkeypatch.setattr(xiaomi, "TOKEN_PATH", path)
+
+        xiaomi.save_token(_token())
+
+        assert oct(os.stat(path.parent).st_mode)[-3:] == "700"
+        assert oct(os.stat(path).st_mode)[-3:] == "600"
+
+    def test_a_rejected_login_does_not_echo_the_payload(self) -> None:
+        # The payload carries the cookies and tokens we just logged in with.
+        login = xiaomi.MiLogin()
+        payload = {"location": "", "passToken": "SECRET-PASSTOKEN", "ssecurity": "SECRET-SSECURITY"}
+
+        with pytest.raises(xiaomi.XiaomiError) as exc:
+            login._credentials(payload)
+
+        assert "SECRET-PASSTOKEN" not in str(exc.value)
+        assert "SECRET-SSECURITY" not in str(exc.value)
+
+    def test_a_cloud_refusal_does_not_echo_the_token(self) -> None:
+        cloud = xiaomi.MiCloud(_token())
+        cloud.session = MagicMock()
+        response = MagicMock()
+        response.status_code = 401
+        response.text = '{"passToken": "SECRET-PASSTOKEN"}'
+        cloud.session.post.return_value = response
+
+        with pytest.raises(xiaomi.XiaomiError) as exc:
+            cloud._post("/x", {})
+
+        assert "SECRET-PASSTOKEN" not in str(exc.value)
+
+    def test_a_refresh_failure_does_not_echo_the_token(self) -> None:
+        cloud = xiaomi.MiCloud(_token())
+        cloud.session = MagicMock()
+        cloud.session.get.return_value.content = b'{"code": 1, "passToken": "SECRET-PASSTOKEN"}'
+
+        with pytest.raises(xiaomi.XiaomiError) as exc:
+            cloud.refresh()
+
+        assert "SECRET-PASSTOKEN" not in str(exc.value)
+
+
+class TestCredentialHygieneEdges:
+    def test_a_failed_write_leaves_no_temporary_file(self, tmp_dir, monkeypatch) -> None:
+        path = tmp_dir / "xiaomi.json"
+        monkeypatch.setattr(xiaomi, "TOKEN_PATH", path)
+        monkeypatch.setattr(xiaomi.os, "fsync", MagicMock(side_effect=OSError("disk full")))
+
+        with pytest.raises(OSError):
+            xiaomi.save_token(_token())
+
+        assert list(path.parent.iterdir()) == []
+
+    def test_a_non_dict_response_is_truncated(self) -> None:
+        assert xiaomi._safe_detail("x" * 500) == "x" * 120

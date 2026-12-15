@@ -9,7 +9,6 @@ import pytest
 from garmin_mcp_lite import onboarding
 from garmin_mcp_lite.onboarding import probe_garmin, probe_timezone, probe_xiaomi
 from garmin_mcp_lite.tools.status import get_status
-from garmin_mcp_lite.xiaomi import XiaomiError
 
 _TOKEN = {"userId": "42", "passToken": "pt", "ssecurity": "ss"}
 
@@ -68,7 +67,6 @@ class TestProbeXiaomi:
     def token_present(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(onboarding, "TOKEN_PATH", _FakeTokenFile("/fake/tokens/xiaomi.json", exists=True))
         monkeypatch.setattr(onboarding, "load_token", lambda: dict(_TOKEN))
-        monkeypatch.setattr(onboarding, "save_token", MagicMock())
 
     def test_missing_token_is_optional_and_names_the_command(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(onboarding, "TOKEN_PATH", _FakeTokenFile("/fake/tokens/xiaomi.json", exists=False))
@@ -80,35 +78,32 @@ class TestProbeXiaomi:
         assert result["next"] == onboarding.XIAOMI_LOGIN_CMD
         assert "/fake/tokens/xiaomi.json" in result["detail"]
 
-    def test_expired_token_carries_the_relogin_hint(self, token_present: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        cloud = MagicMock()
-        cloud.refresh.side_effect = XiaomiError(
-            "Mi Fitness token is no longer valid. Run `garmin-mcp-lite-xiaomi-login` again."
-        )
-        monkeypatch.setattr(onboarding, "MiCloud", MagicMock(return_value=cloud))
-        result = probe_xiaomi()
-        assert result["ok"] is False
-        assert "xiaomi-login" in result["detail"]
+    def test_an_expired_token_is_only_detected_by_a_sync(self, token_present: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The probe no longer calls Xiaomi at all, so an expired token reads as
+        # "present". That is deliberate: garmin_status is read-only, and rotating
+        # a token from a status query would rewrite credentials.
+        # The cloud client must not even be reachable from a read-only probe.
+        assert not hasattr(onboarding, "MiCloud")
 
-    def test_network_trouble_is_reported_not_raised(self, token_present: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        cloud = MagicMock()
-        cloud.refresh.side_effect = OSError("dns gone")
-        monkeypatch.setattr(onboarding, "MiCloud", MagicMock(return_value=cloud))
         result = probe_xiaomi()
-        assert result["ok"] is False
-        assert "Could not reach Mi Fitness" in result["detail"]
 
-    def test_valid_token_rotates_and_saves(self, token_present: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        rotated = {**_TOKEN, "passToken": "new"}
-        cloud = MagicMock()
-        cloud.refresh.return_value = rotated
-        monkeypatch.setattr(onboarding, "MiCloud", MagicMock(return_value=cloud))
-        saved: list[dict] = []
-        monkeypatch.setattr(onboarding, "save_token", saved.append)
+        assert result["ok"] is True
+        assert "garmin_sync_weight" in result["detail"]
+
+    def test_network_trouble_does_not_affect_an_offline_probe(self, token_present: None, monkeypatch: pytest.MonkeyPatch) -> None:
         result = probe_xiaomi()
+
+        assert result["ok"] is True
+
+    def test_valid_token_is_reported_without_contacting_xiaomi(self, token_present: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        # garmin_status is read-only, so it must not rotate and re-save a token.
+        # The next sync is where the token is validated.
+        # The cloud client must not even be reachable from a read-only probe.
+        assert not hasattr(onboarding, "MiCloud")
+        result = probe_xiaomi()
+
         assert result["ok"] is True
         assert result["next"] is None
-        assert saved == [rotated]
 
 
 class TestProbeTimezone:

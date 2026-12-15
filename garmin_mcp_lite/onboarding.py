@@ -11,9 +11,10 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from garmin_mcp_lite.client import TOKEN_FILE, get_client
-from garmin_mcp_lite.xiaomi import TOKEN_PATH, MiCloud, XiaomiError, load_token, save_token
+from garmin_mcp_lite.xiaomi import TOKEN_PATH, load_token
 
-GARMIN_LOGIN_CMD = "GARMIN_EMAIL=your@email.com GARMIN_PASSWORD=xxx garmin-mcp-lite-login"
+# No credentials on the command line: the login prompts for the password.
+GARMIN_LOGIN_CMD = "garmin-mcp-lite-login"
 XIAOMI_LOGIN_CMD = "garmin-mcp-lite-xiaomi-login"
 SETUP_CMD = "garmin-mcp-lite-setup"
 
@@ -87,7 +88,12 @@ def probe_timezone() -> dict[str, Any]:
 
 
 def probe_xiaomi() -> dict[str, Any]:
-    """Validate the Mi Fitness token, rotating and re-saving it. Never raises."""
+    """Report whether a Mi Fitness token exists. Never raises, never writes.
+
+    This runs inside garmin_status, which is read-only: refreshing the token here
+    would rotate and re-save credentials from a status query. The next
+    garmin_sync_weight is where the token is actually validated.
+    """
     result: dict[str, Any] = {
         "ok": False,
         "optional": True,
@@ -99,17 +105,11 @@ def probe_xiaomi() -> dict[str, Any]:
     if token is None:
         result["detail"] = f"No Mi Fitness token at {TOKEN_PATH} — the Xiaomi login command has not been run."
         return result
-    try:
-        cloud = MiCloud(token)
-        # refresh() rotates the token, so persist the new one exactly like
-        # fetch_weights() does on every sync.
-        save_token(cloud.refresh())
-    except XiaomiError as e:
-        # The message already says to run `garmin-mcp-lite-xiaomi-login` again.
-        result["detail"] = str(e)
-        return result
-    except Exception as e:  # network, DNS, TLS — worth reporting, never worth raising
-        result["detail"] = f"Could not reach Mi Fitness: {e}"
-        return result
-    result.update({"ok": True, "next": None, "detail": "token valid"})
+    result.update(
+        {
+            "ok": True,
+            "next": None,
+            "detail": "token file present (not contacted: this check is read-only; the next garmin_sync_weight validates it)",
+        }
+    )
     return result

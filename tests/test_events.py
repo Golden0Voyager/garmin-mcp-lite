@@ -21,6 +21,12 @@ def _event(name: str, day_offset: int | None) -> dict:
 
 
 class TestGetEvents:
+    def test_events_carry_the_id_delete_needs(self) -> None:
+        # delete_event documents its id as coming from this list, so the list
+        # has to include it.
+        result = get_events()
+        assert all("event_id" in event for event in result["events"])
+
     def test_returns_events(self) -> None:
         result = get_events()
         assert result["count"] == 2

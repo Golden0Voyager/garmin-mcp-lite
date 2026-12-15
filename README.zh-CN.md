@@ -12,7 +12,7 @@
 <!-- AI CONTEXT END -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://badge.fury.io/py/garmin-mcp-lite.svg)](https://badge.fury.io/py/garmin-mcp-lite)
 
 *Read this in other languages: [English](README.md), [简体中文](README.zh-CN.md).*
@@ -21,11 +21,11 @@
 
 提取了进行深度运动数据分析最核心的 36 个接口（涵盖跑步、骑行、游泳、潜水、力量、健康、台账及体成分数据），完美替代臃肿的 80+ 接口方案。
 
-其中 27 个只读，9 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` 向日历写入、排期或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历。
+其中 27 个只读，9 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_delete_workout` 向日历写入、排期或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历，`garmin_update_activity` 修正活动元数据。
 
 ## 核心工具（36 个替代 80+）
 
-每个工具都带 MCP 效果注解：27 个只读工具标 `readOnlyHint`，三个删除记录或覆写字段的工具标
+每个工具都带 MCP 效果注解：27 个只读工具标 `readOnlyHint`，四个删除记录或覆写字段的工具标
 `destructiveHint`，重复调用不改变账号状态的标 `idempotentHint`，会访问 Garmin 的标
 `openWorldHint`。客户端据此可以自动放行读取、在写入前再确认，而不是把 36 个工具一视同仁。
 
@@ -33,7 +33,8 @@
 
 | 工具 | 功能 |
 |:---|:---|
-| `garmin_status` | 检查两个一次性登录（Garmin 必需、小米可选）是否就位且有效，缺失或失效时给出下一步要跑的确切命令，并报告带日期的工具据以切日的时区（`timezone.name` / `timezone.source`） |
+| `garmin_status` | 检查两个一次性登录（Garmin 必需、小米可选）是否就位，缺失时给出下一步要跑的确切命令，并报告带日期的工具据以切日的时区（`timezone.name` / `timezone.source`）。只读：不联网验证小米 token，也不改写它 |
+| `garmin_ledger_read` | 只读本地某一天的 ledger JSON（`date` 必填，YYYY-MM-DD）。目录由 `GARMIN_LEDGER_DIR` 决定，不访问网络、不写文件 |
 
 ### 🏃 活动与训练
 
@@ -93,7 +94,7 @@
 
 | 工具 | 功能 |
 |:---|:---|
-| `garmin_gear` | 跑鞋/自行车装备库及真实累计里程，支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）。返回结构：`{"count": 2, "gear": [{"id", "name", "type", "brand", "model", "distance_km", "distance_used_km", "max_distance_km", "retired", "default"}]}`；里程读 `distance_km`（别名 `distance_used_km`），过滤匹配的是 `type` |
+| `garmin_gear` | 跑鞋/自行车装备库及真实累计里程，支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）。返回结构：`{"count": 2, "gear": [{"id", "name", "type", "distance_km", "distance_used_km", "max_distance_km", "retired", "default"}]}`；里程读 `distance_km`（别名 `distance_used_km`），过滤匹配的是 `type` |
 | `garmin_device` | 设备信息：固件版本、更新可用性、主设备状态、注册日期 |
 
 ## 快速开始
@@ -202,7 +203,7 @@ Chatbox 这类客户端从 Finder 启动，**不继承** shell 的 `PATH`，直�
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | 轮转且脱敏后的台账日志目录 |
 | `GARMIN_HEALTH_FILE` | iCloud 云盘 `garmin/weight.txt` | 苹果健康桥接快捷指令追加的文件路径 |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | 未设置 | 仅登录脚本使用，服务器本身不需要 |
-| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 27 个只读工具；8 个写入工具根本不会注册，客户端无从调用 |
+| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 27 个只读工具；9 个写入工具根本不会注册，客户端无从调用 |
 
 #### 只读模式
 
@@ -261,7 +262,7 @@ printf '%s\n' \
 
 ## 同步小米体脂秤
 
-`garmin_sync_weight` 把小米运动健康（Mi Fitness）里的称重记录补进 Garmin，只写 Garmin 还没有的那几天。不需要定时任务，也不需要常驻进程：想起来调一次就行，隔了一周的数据一次就能补齐。
+`garmin_sync_weight` 把小米运动健康（Mi Fitness）里的称重记录补进 Garmin，按称重时刻补写（默认回溯 30 天）：三分钟内已有同一称重则跳过，含体成分的新记录可替换并删除同一称重的桥接裸体重；手输行永不删除。不需要定时任务，也不需要常驻进程：想起来调一次就行，隔了一周的数据一次就能补齐。
 
 ```bash
 garmin-mcp-lite-xiaomi-login        # 只此一次：登录并报告云端有什么
@@ -421,7 +422,7 @@ python test_e2e.py
 | 成绩与纪录 | 无 | 成绩预测 + 个人纪录 |
 | 心率区间 | 无 | 区间边界 + 乳酸阈值 + FTP |
 | 健康深度 | 基础 | 血氧、呼吸、强度分钟、步数 |
-| 写操作 | 大量（体重/营养/装备） | 体重、跑步/骑行课表、赛事日历 |
+| 写操作 | 大量（体重/营养/装备） | 体重、跑步/骑行课表、赛事日历、活动元数据 |
 | Schema 开销 | 高 | 36 个工具共约 11.6k tokens |
 
 ## 变更记录
@@ -469,7 +470,7 @@ python test_e2e.py
   `idempotentHint`、`openWorldHint`，分档集中在 `tool_annotations.py`。
   `annotations_for` 遇到未登记的名字直接报错，新工具无法以“默认最保守”的画像流到客户端。
 - 新增：`GARMIN_MCP_READ_ONLY=1`（或 `--read-only`）只注册 27 个只读工具，
-  8 个写入工具完全不提供，客户端无从调用。
+  9 个写入工具完全不提供，客户端无从调用。
 - 新增：`garmin_scheduled_workouts` —— 把日历上已排的课表读回来。此前排课工具只写不读，
   会话既无法确认排了什么，也无法避免重复排课。
 - 新增：`garmin_goals` —— Garmin Connect 上设置的目标，含目标值、进度与剩余，

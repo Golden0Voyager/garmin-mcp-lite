@@ -197,7 +197,8 @@ def list_scheduled_workouts(days: int = 14, start: str | None = None) -> dict:
     neither confirm what was scheduled nor avoid adding a duplicate. Use
     `garmin_training_plan` for a single day; this covers a window.
 
-    `days` is the window length and `start` its first day (YYYY-MM-DD, default:
+    `days` is the window length (default 14; values below 1 are treated as 1)
+    and `start` its first day (YYYY-MM-DD, default:
     the account's today). Each workout carries the plan step targets in the same
     shape `garmin_training_plan` returns.
 

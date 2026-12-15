@@ -30,6 +30,7 @@ import os
 import secrets
 import string
 import struct
+import tempfile
 import time
 from datetime import datetime, timedelta
 from email.utils import mktime_tz, parsedate_tz
@@ -47,10 +48,15 @@ ACCOUNT_URL = "https://account.xiaomi.com"
 # Same directory as the Garmin token, so uninstalling means deleting one folder.
 TOKEN_PATH = Path(os.environ.get("GARMIN_TOKEN_DIR", "~/.garmin-mcp-lite")).expanduser() / "xiaomi.json"
 
-# Where the captcha image is dropped for the user to read. Kept as a module
-# constant so tests do not have to write into /tmp.
-CAPTCHA_PATH = Path("/tmp/xiaomi_captcha.png")
+# The captcha image goes into a private directory with a random name: a fixed
+# path in /tmp can be pre-created as a symlink by another local user.
 
+
+def _captcha_file() -> Path:
+    """A private, never-followed path for the captcha image."""
+    directory = Path(tempfile.mkdtemp(prefix="xiaomi-captcha-"))
+    directory.chmod(0o700)
+    return directory / f"{secrets.token_hex(8)}.png"
 FLAG_PHONE = 4
 
 # A real account pages through its history in a handful of requests; hitting
@@ -116,11 +122,43 @@ def load_token() -> dict[str, str] | None:
 
 
 def save_token(token: dict[str, str]) -> Path:
+    """Persist the bearer token without a world-readable window.
+
+    write_text() followed by chmod() leaves the file at the umask's permissions
+    in between, and the parent directory may be 0755. Create the directory 0700,
+    write a private temporary file, and rename it into place.
+    """
     TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_PATH.write_text(json.dumps(token, indent=2), encoding="utf-8")
-    # The file holds a password-equivalent bearer token.
-    TOKEN_PATH.chmod(0o600)
+    TOKEN_PATH.parent.chmod(0o700)
+    fd, temp = tempfile.mkstemp(dir=TOKEN_PATH.parent, prefix=".xiaomi-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(token, indent=2))
+            stream.flush()
+            os.fsync(stream.fileno())
+        Path(temp).replace(TOKEN_PATH)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
     return TOKEN_PATH
+
+
+_SAFE_ERROR_KEYS = ("code", "description", "desc", "message")
+
+
+def _safe_detail(payload: Any) -> str:
+    """Describe a Xiaomi response without echoing credentials.
+
+    A login or refresh payload can carry passToken, ssecurity and cookies. Those
+    end up in an exception, and from there in a tool result, so only the fields
+    that explain a rejection are ever quoted.
+    """
+    if isinstance(payload, dict):
+        safe = {key: payload[key] for key in _SAFE_ERROR_KEYS if key in payload}
+        if safe:
+            return json.dumps(safe, ensure_ascii=False)
+        return f"keys: {sorted(str(key) for key in payload)[:12]}"
+    return str(payload)[:120]
 
 
 def _cookie_dict(jar: Any, prefer_domain: str = "") -> dict[str, str]:
@@ -196,9 +234,14 @@ class MiLogin:
 
     def _show_captcha(self, url: str) -> Path:
         r = self.session.get(ACCOUNT_URL + url, timeout=30)
-        CAPTCHA_PATH.write_bytes(r.content)
+        path = _captcha_file()
+        # O_EXCL | O_NOFOLLOW: a pre-existing link must fail rather than be
+        # overwritten through.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(r.content)
         self._auth["ick"] = r.cookies["ick"]
-        return CAPTCHA_PATH
+        return path
 
     def _credentials(self, payload: dict[str, Any]) -> dict[str, str]:
         location = payload.get("location")
@@ -212,7 +255,7 @@ class MiLogin:
                     f"{payload.get('description') or payload.get('desc') or 'no reason given'}). "
                     "This is a credential rejection, not a network problem."
                 )
-            raise XiaomiError(f"Login response has no usable location: {payload}")
+            raise XiaomiError(f"Login response has no usable location: {_safe_detail(payload)}")
 
         # The callback host decides which duplicate cookie is the useful one.
         prefer_domain = urlparse(location).hostname or ""
@@ -331,7 +374,7 @@ class MiCloud:
         if data.get("code") != 0:
             raise XiaomiError(
                 "Mi Fitness token is no longer valid (password changed, security check, or "
-                f"long inactivity). Run `garmin-mcp-lite-xiaomi-login` again. Detail: {data}"
+                f"long inactivity). Run `garmin-mcp-lite-xiaomi-login` again. Detail: {_safe_detail(data)}"
             )
 
         if data.get("ssecurity"):
@@ -380,7 +423,7 @@ class MiCloud:
             timeout=30,
         )
         if r.status_code != 200:
-            raise XiaomiError(f"Mi cloud returned HTTP {r.status_code}: {r.text[:200]}")
+            raise XiaomiError(f"Mi cloud returned HTTP {r.status_code} (response body not echoed: it can carry credentials)")
 
         try:
             return json.loads(_rc4(signed, base64.b64decode(r.text)))
@@ -389,7 +432,7 @@ class MiCloud:
             try:
                 return json.loads(r.text)
             except json.JSONDecodeError as exc:
-                raise XiaomiError(f"Cannot decode Mi cloud response: {r.text[:200]}") from exc
+                raise XiaomiError("Cannot decode Mi cloud response (body not echoed)") from exc
 
     def fetch_weight_records(self) -> list[dict[str, Any]]:
         """Page through every weight entry the account holds, oldest first."""
@@ -403,7 +446,7 @@ class MiCloud:
 
             data = self._post("/app/v1/data/get_fitness_data_by_time", payload)
             if not isinstance(data, dict) or data.get("code") != 0:
-                raise XiaomiError(f"Mi cloud refused the weight query: {data}")
+                raise XiaomiError(f"Mi cloud refused the weight query: {_safe_detail(data)}")
 
             result = data.get("result") or {}
             items.extend(result.get("data_list") or [])
