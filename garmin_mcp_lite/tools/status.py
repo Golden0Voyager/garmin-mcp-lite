@@ -4,7 +4,7 @@ from garmin_mcp_lite.onboarding import probe_garmin, probe_timezone, probe_xiaom
 def get_status() -> dict:
     """Check whether the one-time logins are in place before using the other tools.
 
-    Every other tool needs a Garmin token (one-time `garmin-mcp-lite-login`);
+    Every Garmin-backed tool needs a Garmin token (one-time `garmin-mcp-lite-login`);
     only `garmin_sync_weight` additionally needs a Mi Fitness token (one-time
     `garmin-mcp-lite-xiaomi-login`, captcha + SMS, so it cannot happen from a
     tool call). Call this first when a tool failed with an auth error, or when
