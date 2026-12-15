@@ -104,7 +104,7 @@ class TestDeduplication:
         fetch, _read, write = mocks
         fetch.return_value = [_record("2026-10-20", 71.0), _record("2026-10-21", 71.2)]
 
-        with patch.object(weight_sync, "_window_clocks", return_value={"2026-10-20": [_wall("2026-10-20")]}):
+        with patch.object(weight_sync, "_window_rows", return_value={"2026-10-20": [_existing_row(_wall("2026-10-20"))]}):
             result = weight_sync.sync_weight()
 
         assert [item["date"] for item in result["written"]] == ["2026-10-21"]
@@ -116,7 +116,7 @@ class TestDeduplication:
         fetch, _read, write = mocks
         fetch.return_value = [_record("2026-10-20")]
 
-        with patch.object(weight_sync, "_window_clocks", return_value={"2026-10-20": [_wall("2026-10-20")]}):
+        with patch.object(weight_sync, "_window_rows", return_value={"2026-10-20": [_existing_row(_wall("2026-10-20"))]}):
             result = weight_sync.sync_weight()
 
         assert result["written"] == []
@@ -149,7 +149,7 @@ class TestDeduplication:
         ]
 
         with patch.object(
-            weight_sync, "_window_clocks", return_value={"2026-10-20": [_wall("2026-10-20", "07:00:00")]}
+            weight_sync, "_window_rows", return_value={"2026-10-20": [_existing_row(_wall("2026-10-20", "07:00:00"))]}
         ):
             result = weight_sync.sync_weight()
 
@@ -187,7 +187,7 @@ class TestDeduplication:
         fetch, _read, write = mocks
         fetch.return_value = [_record("2026-10-20")]
 
-        with patch.object(weight_sync, "_window_clocks", return_value={"2026-10-20": [None]}):
+        with patch.object(weight_sync, "_window_rows", return_value={"2026-10-20": [_existing_row(None)]}):
             result = weight_sync.sync_weight()
 
         assert result["written"] == []
@@ -200,7 +200,7 @@ class TestDeduplication:
         fetch.return_value = [_record("2026-10-20")]
         read.return_value = {"records": [{"date": "2026-10-20", "weight_kg": 71.0}]}
 
-        with patch.object(weight_sync, "_window_clocks", side_effect=AttributeError("no get_weigh_ins")):
+        with patch.object(weight_sync, "_window_rows", side_effect=AttributeError("no get_weigh_ins")):
             result = weight_sync.sync_weight()
 
         assert result["written"] == []
@@ -519,3 +519,187 @@ class TestReadingGarminsRows:
 
         assert sorted(clocks) == ["2026-10-22"]
         assert len(clocks["2026-10-22"]) == 2
+
+
+def _garmin_row(
+    day: str,
+    *,
+    time: str = "07:00:00",
+    weight_kg: float = 71.2,
+    source: str = "MFP",
+    pk: int | None = 42,
+    **metrics,
+) -> dict:
+    """One get_weigh_ins row: mass in grams, the moment in milliseconds."""
+    row: dict = {
+        "calendarDate": day,
+        "date": int(_wall(day, time) * 1000),
+        "weight": weight_kg * 1000,
+        "sourceType": source,
+        **metrics,
+    }
+    if pk is not None:
+        row["samplePk"] = pk
+    return row
+
+
+def _weigh_ins(*rows: dict) -> dict:
+    by_day: dict[str, list[dict]] = {}
+    for row in rows:
+        by_day.setdefault(str(row["calendarDate"]), []).append(row)
+    return {"dailyWeightSummaries": [{"summaryDate": day, "allWeightMetrics": items} for day, items in by_day.items()]}
+
+
+@pytest.fixture()
+def bridge_mocks():
+    """Like `mocks`, but hands over the client too: these tests assert deletions."""
+    with (
+        patch.object(weight_sync, "fetch_weights") as fetch,
+        patch.object(weight_sync, "get_body_composition") as read,
+        patch.object(weight_sync, "_write_composition") as write,
+        patch.object(weight_sync, "get_client") as client,
+        patch.object(weight_sync, "_account_offset") as offset,
+    ):
+        read.return_value = {"count": 0, "records": []}
+        write.return_value = {"written": True, "verified": True}
+        offset.return_value = None
+        client.return_value.get_weigh_ins.return_value = {"dailyWeightSummaries": []}
+        yield fetch, read, write, client.return_value
+
+
+class TestReplacingBridgedRows:
+    """A third-party bridge pushes the scale's data upstream stripped of every
+    metric and stamped with the sync date. Counting that as "Garmin already has
+    this day" kept body fat off the chart forever.
+
+    Scope: replace on a day that holds no composition at all, and report it.
+    Cleaning echoes off a day that already has a composition record is a
+    different, riskier job and is deliberately not done here.
+    """
+
+    def test_a_bridged_weight_only_day_is_replaced_when_the_scale_has_composition(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_called_once_with("42", "2026-10-18")
+        write.assert_called_once()
+        assert write.call_args.kwargs["body_fat"] == 16.3
+        assert result["deleted"] == [{"date": "2026-10-18", "weight_kg": 71.9, "source": "MFP"}]
+
+    def test_every_bridged_row_of_the_day_is_deleted(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-18", weight_kg=72.1, pk=41),
+            _garmin_row("2026-10-18", time="21:00:00", weight_kg=71.7, pk=42),
+        )
+
+        result = weight_sync.sync_weight()
+
+        assert client.delete_weigh_in.call_count == 2
+        assert {item["weight_kg"] for item in result["deleted"]} == {72.1, 71.7}
+
+    def test_a_hand_typed_weight_is_never_deleted(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", source="USER_SETTING"))
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_not_called()
+        assert "hand-typed" in result["skipped"][0]["reason"]
+
+    def test_a_day_that_already_has_composition_is_still_skipped(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-18", source="INDEX_SCALE", bodyFat=16.3)
+        )
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_not_called()
+        assert result["skipped"][0]["reason"] == "already on Garmin"
+
+    def test_a_second_weighing_on_a_covered_day_is_written(self, bridge_mocks) -> None:
+        # The day already holds a composition row at 07:00; the 22:00 weighing is
+        # a different measurement and must not be mistaken for a duplicate.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.5, timestamp="2026-10-18T22:00:00", body_fat_pct=16.1)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-18", source="INDEX_SCALE", bodyFat=16.3)
+        )
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_a_bare_scale_row_is_kept_and_the_composition_is_written(self, bridge_mocks) -> None:
+        # A weight-only INDEX_SCALE row is a real weighing, not a bridge's copy.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", source="INDEX_SCALE"))
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_a_bridged_row_without_an_id_is_not_replaced(self, bridge_mocks) -> None:
+        # Deleting needs the row id; writing anyway would leave the duplicate
+        # this path exists to prevent.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", pk=None))
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_not_called()
+        assert "no id" in result["skipped"][0]["reason"]
+
+    def test_a_failed_delete_does_not_write_on_top(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18"))
+        client.delete_weigh_in.side_effect = RuntimeError("gone")
+
+        result = weight_sync.sync_weight()
+
+        write.assert_not_called()
+        assert result["failed"][0]["date"] == "2026-10-18"
+
+    def test_a_bare_scale_record_does_not_delete_the_bridge(self, bridge_mocks) -> None:
+        # Nothing better to write: deleting the bridge would lose the only data.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_not_called()
+        assert result["skipped"][0]["reason"] == "already on Garmin"
+
+    def test_a_dry_run_reports_the_replacement_without_touching_garmin(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18"))
+
+        result = weight_sync.sync_weight(dry_run=True)
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_not_called()
+        assert result["would_delete"] == [{"date": "2026-10-18", "weight_kg": 71.2, "source": "MFP"}]
+        assert result["written"][0]["would_write"] is True
+
+
+def _existing_row(clock: float | None, *, source: str = "INDEX_SCALE", has_composition: bool = True) -> dict:
+    """One row of the get_weigh_ins view, as _window_rows normalises it."""
+    return {"clock": clock, "has_composition": has_composition, "source": source, "pk": 1, "weight_kg": 71.0}
