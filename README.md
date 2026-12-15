@@ -475,9 +475,14 @@ python test_e2e.py
   private random path, `garmin_status` no longer rotates credentials,
   `garmin_ledger_read` takes no caller-chosen directory, and the registry manifest
   no longer asks for a password.
+- Fix: a write is confirmed only by a row that was not on Garmin before it, so the
+  bridged copy being replaced cannot masquerade as the new record. Refused imports
+  (FAILED/PROCESSING) are reported as failures by both syncs.
+- New: both workout schedulers accept an existing `workout_id` to retry scheduling
+  without uploading a second template.
 - CI: a tag cannot publish without passing the test suite, third-party actions are
-  pinned to commit SHAs, and verify compares the wheel PyPI serves against the
-  run's own artifact.
+  pinned to commit SHAs, the version gate covers packages[].version and uv.lock,
+  and verify compares the wheel PyPI serves against the run's own artifact.
 
 ### 0.1.15
 - Note: releasing now runs through one tag-driven pipeline: build once, smoke the
