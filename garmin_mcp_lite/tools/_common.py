@@ -174,7 +174,9 @@ def missing_endpoint(exc: BaseException) -> bool:
     link: BaseException | None = exc
     while link is not None and id(link) not in seen:
         seen.add(id(link))
-        if isinstance(link, AttributeError):
+        # Only the top-level AttributeError means "the method is absent". One
+        # deeper in the chain is usually a bug inside the endpoint's own code.
+        if isinstance(link, AttributeError) and link is exc:
             return True
         if getattr(getattr(link, "response", None), "status_code", None) == 404:
             return True
