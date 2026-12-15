@@ -4,8 +4,9 @@ import contextlib
 import os
 import re
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from garminconnect.exceptions import (
@@ -288,6 +289,89 @@ class TestAddBodyComposition:
         assert result["written"] is True
         assert "garmin_status" not in result
 
+    def test_a_read_back_without_a_weigh_ins_api_uses_the_day_summary(self, mock_get_client: MagicMock) -> None:
+        # The oldest supported garminconnect has no get_weigh_ins; the day-level
+        # read is all that is left, and it cannot tell the new row from the copy.
+        mock_get_client.add_body_composition.return_value = {}
+        mock_get_client.get_weigh_ins.side_effect = AttributeError("no such method")
+        mock_get_client.get_body_composition.side_effect = [
+            {"dateWeightList": []},
+            {"dateWeightList": [{"calendarDate": "2026-10-23", "weight": 70500.0}]},
+        ]
+
+        result = add_body_composition(weight=70.5, date="2026-10-23")
+
+        assert result["verified"] is True
+
+    def test_a_read_back_with_only_untimed_rows_is_not_verified(self, mock_get_client: MagicMock) -> None:
+        # No clock means the row cannot be tied to this weighing.
+        mock_get_client.add_body_composition.return_value = {}
+        mock_get_client.get_weigh_ins.return_value = {
+            "dailyWeightSummaries": [
+                {"summaryDate": "2026-10-23", "allWeightMetrics": [{"weight": 70500.0}]}
+            ]
+        }
+
+        result = add_body_composition(weight=70.5, date="2026-10-23")
+
+        assert result["verified"] is False
+
+    def test_a_read_back_at_another_weight_is_not_verified(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.add_body_composition.return_value = {}
+        mock_get_client.get_weigh_ins.return_value = {
+            "dailyWeightSummaries": [
+                {
+                    "summaryDate": "2026-10-23",
+                    "allWeightMetrics": [
+                        {
+                            "calendarDate": "2026-10-23",
+                            "date": int(datetime(2026, 10, 23, 7, 0, tzinfo=UTC).timestamp() * 1000),
+                            "weight": 80000.0,
+                        }
+                    ],
+                }
+            ]
+        }
+
+        result = add_body_composition(weight=70.5, date="2026-10-23")
+
+        assert result["verified"] is False
+
+    def test_a_failed_import_status_is_not_written(self, mock_get_client: MagicMock) -> None:
+        # The upload endpoint answering "FAILED" is a failure, not a success
+        # with a status attached.
+        mock_get_client.add_body_composition.return_value = {
+            "detailedImportResult": {"uploads": [{"status": "FAILED"}]}
+        }
+
+        result = add_body_composition(weight=70.5)
+
+        assert result["written"] is False
+        assert result["garmin_status"] == "FAILED"
+
+    def test_a_processing_import_status_is_not_confirmed(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.add_body_composition.return_value = {
+            "detailedImportResult": {"uploads": [{"status": "PROCESSING"}]}
+        }
+
+        result = add_body_composition(weight=70.5)
+
+        assert result["written"] is False
+        assert result["garmin_status"] == "PROCESSING"
+
+    def test_the_read_back_checks_the_row_we_wrote(self, mock_get_client: MagicMock) -> None:
+        # The day may already hold a bridged bare weight; finding that one must
+        # not confirm a composition write.
+        mock_get_client.add_body_composition.return_value = {}
+        mock_get_client.get_body_composition.side_effect = [
+            {"dateWeightList": []},  # pre-write duplicate check
+            {"dateWeightList": [{"calendarDate": "2026-10-23", "weight": 71900.0, "sourceType": "MFP"}]},
+        ]
+
+        result = add_body_composition(weight=71.9, date="2026-10-23", body_fat=16.3)
+
+        assert result["verified"] is False
+
     def test_absent_status_falls_back_to_reading_the_day_back(self, mock_get_client: MagicMock) -> None:
         # Live testing showed the upload response can carry no status at all, so
         # the tool has to confirm the entry by reading it back.
@@ -296,6 +380,21 @@ class TestAddBodyComposition:
             {"dateWeightList": []},  # pre-write duplicate check
             {"dateWeightList": [{"calendarDate": "2026-10-23", "weight": 70500.0, "sourceType": "INDEX_SCALE"}]},
         ]
+        mock_get_client.get_weigh_ins.return_value = {
+            "dailyWeightSummaries": [
+                {
+                    "summaryDate": "2026-10-23",
+                    "allWeightMetrics": [
+                        {
+                            "calendarDate": "2026-10-23",
+                            "date": int(datetime(2026, 10, 23, 7, 0, tzinfo=UTC).timestamp() * 1000),
+                            "weight": 70500.0,
+                            "sourceType": "INDEX_SCALE",
+                        }
+                    ],
+                }
+            ]
+        }
 
         result = add_body_composition(weight=70.5, date="2026-10-23")
 
@@ -494,13 +593,12 @@ class TestZoneCalibration:
         assert datetime.fromtimestamp(instant, UTC) == datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
 
     def test_it_holds_on_a_machine_twelve_hours_from_the_account(self) -> None:
-        # The test above is satisfied by doing nothing at all when the machine
-        # happens to sit in the account's zone: the correct and the broken version
-        # then produce the same string. The bug only exists somewhere else, so it
-        # has to be asserted from somewhere else.
+        # The string is aware now, so the machine's zone cannot leak into it.
+        # (The old test fed it through time.mktime, which was the old library's
+        # reading; 0.3.20 localises to the account zone instead.)
         with _machine_in("America/New_York"):
             sent = body_mod._sendable("2026-11-01T08:00:00", 8 * 3600)
-            instant = time.mktime(datetime.fromisoformat(sent).timetuple())
+            instant = datetime.fromisoformat(sent).timestamp()
 
         assert datetime.fromtimestamp(instant, UTC) == datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
 
@@ -508,6 +606,32 @@ class TestZoneCalibration:
         # An empty account proves nothing, and guessing shifts every weighing.
         assert body_mod._sendable("2026-11-01T08:00:00", None) == "2026-11-01T08:00:00"
         assert body_mod._sendable("2026-11-01T08:00:00", 0.0) == "2026-11-01T08:00:00"
+
+    def test_the_library_is_given_the_account_zone_not_the_machines(self) -> None:
+        # garminconnect 0.3.20 attaches the *account's* zone to a naive datetime
+        # (`_localize`), so pre-translating into the machine's zone shifted the
+        # weighing by the difference between the two. An aware string is kept
+        # as-is by that same call.
+        with _machine_in("America/New_York"):
+            sent = body_mod._sendable("2026-11-01T08:00:00", 8 * 3600)
+            parsed = datetime.fromisoformat(sent)
+
+        assert parsed.utcoffset() == timedelta(hours=8)
+        assert parsed.replace(tzinfo=None).isoformat() == "2026-11-01T08:00:00"
+
+    def test_the_sent_instant_survives_the_librarys_own_localize(self) -> None:
+        # End-to-end through the dependency, not through our own reading of it.
+        from garminconnect.api.base import GarminBase
+
+        class Account:
+            def _user_tzinfo(self) -> tzinfo:
+                return ZoneInfo("Asia/Shanghai")
+
+        with _machine_in("America/New_York"):
+            sent = body_mod._sendable("2026-11-01T08:00:00", 8 * 3600)
+            aware = GarminBase._localize(Account(), datetime.fromisoformat(sent))
+
+        assert aware.astimezone(ZoneInfo("Asia/Shanghai")).isoformat() == "2026-11-01T08:00:00+08:00"
 
     def test_the_day_in_the_report_is_the_one_the_caller_meant(self, mock_get_client: MagicMock) -> None:
         # The translated instant is only for the FIT file: the echoed date, the
@@ -539,7 +663,7 @@ class TestZoneCalibration:
                 mock_get_client, value=70.5, timestamp="2026-10-22T07:30:00", account_offset_s=8 * 3600
             )
             sent = mock_get_client.add_body_composition.call_args.kwargs["timestamp"]
-            instant = time.mktime(datetime.fromisoformat(sent).timetuple())
+            instant = datetime.fromisoformat(sent).timestamp()
 
         # Not "whatever _sendable returns": the day's own rows say +0, the window
         # says +8, and +8 has to be the one that reaches the FIT file.
