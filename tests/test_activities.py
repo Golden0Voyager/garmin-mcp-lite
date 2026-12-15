@@ -69,3 +69,18 @@ class TestGetActivityDetail:
         assert result["weather"]["error"] == "weather down"
         assert result["gear"]["error"] == "gear down"
         assert result["typed_splits"]["error"] == "splits down"
+
+
+class TestPartialUpdate:
+    def test_a_field_that_fails_is_named_not_silently_dropped(self, mock_get_client) -> None:
+        # The name landed, the type did not: the caller has to know the account
+        # is half-updated.
+        mock_get_client.set_activity_type.side_effect = RuntimeError("type refused")
+        mock_get_client.get_activity.side_effect = RuntimeError("readback down")
+
+        from garmin_mcp_lite.tools.activities import update_activity
+
+        result = update_activity(activity_id=1, name="Morning Run", activity_type="trail_running")
+
+        assert result["updated"] == ["name"]
+        assert result["failed_fields"] == ["activity_type"]
