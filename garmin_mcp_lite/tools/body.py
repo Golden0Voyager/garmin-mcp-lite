@@ -38,6 +38,20 @@ def _to_kg(value: Any) -> float | None:
     return round(float(value), 2)
 
 
+def _percent(value: Any) -> float | int | None:
+    """Round a Garmin metric back to the two decimals it actually stands for.
+
+    The API answers in float32, so a body fat of 16.2 arrives as 16.199999809265137
+    and a BMI of 21.9 as 21.899999618530273. Echoing those raw turns a clean
+    measurement into noise in every chart and every reply.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    rounded = round(float(value), 2)
+    # Whole numbers come back as 43.0; "metabolic age 43.0" reads like a bug.
+    return int(rounded) if rounded.is_integer() else rounded
+
+
 def _record(row: dict) -> dict[str, Any]:
     """Flatten one body-composition row, dropping the fields Garmin left null."""
     record: dict[str, Any] = {}
@@ -61,9 +75,12 @@ def _record(row: dict) -> dict[str, Any]:
         ("visceralFat", "visceral_fat"),
         ("metabolicAge", "metabolic_age"),
         ("physiqueRating", "physique_rating"),
+        # The write path accepts basal_met, so reading it back is the only way to
+        # tell whether Garmin kept it - it silently drops some of these fields.
+        ("basalMet", "basal_met"),
     ):
-        value = row.get(source)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = _percent(row.get(source))
+        if value is not None:
             record[target] = value
 
     source_type = row.get("sourceType")
