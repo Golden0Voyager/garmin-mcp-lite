@@ -11,6 +11,7 @@ from garmin_mcp_lite.tools._common import (
     as_dict,
     as_list,
     get_first,
+    missing_endpoint,
     schedule_row_fields,
 )
 
@@ -349,7 +350,10 @@ def get_training_status() -> dict:
     scan_start = account_days_ago(client, 6)
     try:
         range_entries = client.get_training_readiness_range(scan_start, today)
-    except Exception:
+    except Exception as exc:
+        if not missing_endpoint(exc):
+            # One failed range call must not fan out into seven per-day requests.
+            return {"error": f"Could not read training readiness: {exc}"}
         range_entries = None
     if isinstance(range_entries, list):
         readiness_candidates = [entry for entry in range_entries if isinstance(entry, dict)]
