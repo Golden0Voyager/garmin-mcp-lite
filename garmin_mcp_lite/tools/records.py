@@ -144,7 +144,8 @@ def get_fastest_splits(
 
     days = _PERIOD_DAYS.get(period, 365)
     end = account_today(client)
-    start = account_days_ago(client, days)
+    # Inclusive window: N days means the first day is N-1 before today.
+    start = account_days_ago(client, days - 1)
     per_distance = max(1, per_distance)
 
     try:
