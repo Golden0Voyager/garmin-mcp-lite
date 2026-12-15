@@ -109,7 +109,7 @@ def annotations_for(name: str) -> ToolAnnotations:
         readOnlyHint=read_only,
         destructiveHint=name in DESTRUCTIVE,
         # Unset for reads: the specification ignores it when readOnlyHint is
-        # true. For writes it is a real claim either way, so only the four that
+        # true. For writes it is a real claim either way, so only the five that
         # survive a repeat say True.
         idempotentHint=None if read_only else name in IDEMPOTENT,
         openWorldHint=name not in LOCAL_ONLY,
