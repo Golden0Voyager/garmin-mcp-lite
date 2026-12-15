@@ -80,7 +80,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 |:---|:---|
 | `garmin_body_composition` | Weight and body-composition history: weight, BMI, body fat %, body water %, muscle mass, bone mass, visceral fat, metabolic age. Mass is normalised to kilograms and unmeasured fields are omitted. |
 | `garmin_add_body_composition` | **Write** one measurement (weight required, everything else optional). Uploads a FIT body-composition file — the same channel Garmin's own Index scale uses. |
-| `garmin_sync_weight` | **Write** weigh-ins from a Xiaomi body-fat scale into Garmin. Only days Garmin does not already have are written, so it is idempotent. Needs a one-time `garmin-mcp-lite-xiaomi-login`. |
+| `garmin_sync_weight` | **Write** weigh-ins from a Xiaomi body-fat scale into Garmin. Missing weighings are written and a bridged bare weight that hid the scale's record is replaced, so it is idempotent. Looks back 30 days by default. Needs a one-time `garmin-mcp-lite-xiaomi-login`. |
 | `garmin_sync_healthkit` | **Write** weigh-ins that an iPhone Shortcut mirrored from Apple Health into Garmin — for scales whose app writes to Apple Health but has no cloud this server can read. Same idempotent, plausibility-checked write path. See [Apple Health bridge](#syncing-a-xiaomi-body-fat-scale). |
 
 > **`garmin_add_body_composition` writes to your Garmin account.** There is no undo through this tool. Garmin keeps every entry, so calling it twice for the same day can leave two weigh-ins; the response warns you when that day already had one. `weight` is in **kilograms** — values above 500 are rejected as an accidental gram value, because the read tool returns grams at the API level and a read-modify-write is the obvious way to get this wrong. Garmin's upload endpoint does not always report a status, so the tool reads the day back and returns `verified: true` only when the stored weight matches what it sent.
@@ -270,7 +270,7 @@ Expect a `serverInfo` line reporting this package's version, followed by all 36 
 
 ## Syncing a Xiaomi Body-Fat Scale
 
-`garmin_sync_weight` copies weigh-ins from Mi Fitness (小米运动健康) into Garmin, filling only the days Garmin does not already have. There is no scheduler and nothing to keep running: call it when you feel like it, and a week of missed days catches up in one go.
+`garmin_sync_weight` copies weigh-ins from Mi Fitness (小米运动健康) into Garmin, filling only the weighings Garmin does not already have (thirty days back by default). A bridged copy of the same weighing is replaced by the scale's record; rows typed by hand are never deleted. There is no scheduler and nothing to keep running: call it when you feel like it, and a week of missed days catches up in one go.
 
 ```bash
 garmin-mcp-lite-xiaomi-login        # once: logs in and reports what the cloud holds

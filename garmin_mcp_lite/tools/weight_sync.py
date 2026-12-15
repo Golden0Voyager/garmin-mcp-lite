@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import account_days_ago, account_today, as_dict, as_list
@@ -47,13 +47,14 @@ _MERGE_WINDOW_S = 120
 _MATCH_WINDOW_S = 180
 
 # A row carrying any of these holds more than a bare weight. The names overlap
-# between Garmin's flattened rows and a Mi Fitness record on purpose.
+# between Garmin's flattened rows and a Mi Fitness record on purpose. `bmi` is
+# absent deliberately: Garmin derives it from height for any weigh-in, so a bare
+# weight would otherwise look complete and the bridge would never be replaced.
 _COMPOSITION_FIELDS = (
     "body_fat_pct",
     "body_water_pct",
     "muscle_mass_kg",
     "bone_mass_kg",
-    "bmi",
     "visceral_fat",
     "metabolic_age",
     "physique_rating",
@@ -66,6 +67,21 @@ _COMPOSITION_FIELDS = (
 # look like: none of those may ever be deleted.
 _MANUAL_SOURCES = frozenset({"USER_SETTING", "MANUAL", "CHANGE_LOG"})
 _SCALE_SOURCE = "INDEX_SCALE"
+
+# A bridge copy is the same measurement, so its weight agrees with the scale's.
+# Anything further apart is some other weighing that merely shares the day, and
+# is not redundant enough to delete.
+_BRIDGE_TOLERANCE_KG = 0.5
+
+
+class _ExistingRow(TypedDict):
+    """One Garmin weigh-in, as the sync needs to see it."""
+
+    clock: float | None
+    has_composition: bool
+    source: str
+    pk: Any
+    weight_kg: float | None
 
 
 def _median(values: list[float]) -> float:
@@ -156,19 +172,22 @@ def _gap(a: dict[str, Any], b: dict[str, Any]) -> float:
     return abs((first - second).total_seconds())
 
 
-def _already_on_garmin(clocks: list[float | None], clock: float) -> bool:
-    """Whether Garmin already holds this weighing.
+def _same_weighing(clock: float | None, other: float) -> bool:
+    """Whether a row at `clock` describes the weighing at `other`.
 
     A row with no usable time can only be judged by its day, and treating it as
     "not this weighing" would write a duplicate on top of it — writing blind is
     the worse of the two failures.
     """
-    if any(value is not None and abs(value - clock) <= _MATCH_WINDOW_S for value in clocks):
-        return True
-    return any(value is None for value in clocks)
+    return clock is None or abs(clock - other) <= _MATCH_WINDOW_S
 
 
-def _window_rows(client: Any, start: str, end: str) -> dict[str, list[dict[str, Any]]]:
+def _already_on_garmin(clocks: list[float | None], clock: float) -> bool:
+    """Whether Garmin already holds this weighing."""
+    return any(_same_weighing(value, clock) for value in clocks)
+
+
+def _window_rows(client: Any, start: str, end: str) -> dict[str, list[_ExistingRow]]:
     """Every weigh-in Garmin holds in the window, by day, with what each one carries.
 
     `get_body_composition` collapses a day to a single row, so it cannot answer
@@ -176,7 +195,7 @@ def _window_rows(client: Any, start: str, end: str) -> dict[str, list[dict[str, 
     `get_weigh_ins` is the only view that shows all of them.
     """
     payload = as_dict(client.get_weigh_ins(start, end))
-    days: dict[str, list[dict[str, Any]]] = {}
+    days: dict[str, list[_ExistingRow]] = {}
     for summary in as_list(payload.get("dailyWeightSummaries")):
         for raw in as_list(as_dict(summary).get("allWeightMetrics")):
             row = as_dict(raw)
@@ -187,7 +206,7 @@ def _window_rows(client: Any, start: str, end: str) -> dict[str, list[dict[str, 
             days.setdefault(day, []).append(
                 {
                     "clock": _row_clock(row),
-                    "has_composition": any(key in flat for key in _COMPOSITION_FIELDS),
+                    "has_composition": _carries_composition(flat),
                     "source": str(flat.get("source") or ""),
                     "pk": row.get("samplePk"),
                     "weight_kg": flat.get("weight_kg"),
@@ -201,40 +220,59 @@ def _window_clocks(client: Any, start: str, end: str) -> dict[str, list[float | 
     return {day: [row["clock"] for row in rows] for day, rows in _window_rows(client, start, end).items()}
 
 
-def _match(rows: list[dict[str, Any]], clock: float) -> dict[str, Any] | None:
-    """The Garmin row describing this weighing, preferring one with composition.
-
-    A row with no usable time can only be judged by its day, and treating it as
-    "not this weighing" would write a duplicate on top of it.
-    """
-    matches = [row for row in rows if row["clock"] is None or abs(row["clock"] - clock) <= _MATCH_WINDOW_S]
+def _match(rows: list[_ExistingRow], clock: float) -> _ExistingRow | None:
+    """The Garmin row describing this weighing, preferring one with composition."""
+    matches = [row for row in rows if _same_weighing(row["clock"], clock)]
     if not matches:
         return None
     return next((row for row in matches if row["has_composition"]), matches[0])
 
 
 def _carries_composition(record: dict[str, Any]) -> bool:
-    """Whether a Mi Fitness record holds metrics a bridge would have dropped."""
+    """Whether a record holds metrics a bridge would have dropped."""
     return any(record.get(key) is not None for key in _COMPOSITION_FIELDS)
 
 
-def _is_bridge_echo(row: dict[str, Any]) -> bool:
-    """A bare weight that is neither the user's own row nor one the scale wrote."""
-    return not row["has_composition"] and row["source"] not in _MANUAL_SOURCES and row["source"] != _SCALE_SOURCE
+def _is_bridge_echo(row: _ExistingRow, weight: float) -> bool:
+    """A bare copy of this weighing that neither the user nor the scale wrote.
+
+    A missing source cannot prove the row is a copy, and a row whose weight is
+    far from the scale's is some other weighing on the same day: neither is
+    deleted.
+    """
+    stored = row["weight_kg"]
+    return (
+        not row["has_composition"]
+        and bool(row["source"])
+        and row["source"] not in _MANUAL_SOURCES
+        and row["source"] != _SCALE_SOURCE
+        and stored is not None
+        and abs(float(stored) - weight) <= _BRIDGE_TOLERANCE_KG
+    )
 
 
-def _brief_row(day: str, row: dict[str, Any]) -> dict[str, Any]:
+def _brief_row(day: str, row: _ExistingRow) -> dict[str, Any]:
     """What a report says about a deleted row: enough to recognise it."""
     return {"date": day, "weight_kg": row["weight_kg"], "source": row["source"]}
 
 
-def _delete_row(client: Any, day: str, row: dict[str, Any]) -> bool:
-    """Delete one Garmin row; False when Garmin refused (already gone, or transient)."""
+def _delete_row(client: Any, day: str, row: _ExistingRow) -> str | None:
+    """Delete one Garmin row; the error text when Garmin refused, else None."""
     try:
         client.delete_weigh_in(str(row["pk"]), day)
-    except Exception:  # already gone, or a transient failure — never fatal to a sync
-        return False
-    return True
+    except Exception as exc:  # already gone, or a transient failure — never fatal to a sync
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
+def _skip(record: dict[str, Any], reason: str) -> dict[str, Any]:
+    """A weighing that was not written, and why."""
+    return {
+        "date": str(record["date"]),
+        "time": str(record["timestamp"]),
+        "reason": reason,
+        "xiaomi_weight_kg": record["weight_kg"],
+    }
 
 
 def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
@@ -260,6 +298,8 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
     metric stripped. On a day that holds no body-composition record, those bare
     copies are deleted and the scale's record is written instead. Rows the user
     typed by hand are never deleted; such a day is reported with the reason.
+    Matching, including that hand-typed check, is by moment: a typed row at
+    another hour is a different measurement and does not block the scale's.
 
     Weights that look wrong are refused, because Garmin keeps every entry and
     there is no undo: with ≥3 Garmin weigh-ins in the window, anything more
@@ -355,85 +395,39 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
         matched = _match([row for row in rows if row["has_composition"]] if covered else rows, clock)
 
         if matched is not None and matched["has_composition"]:
-            skipped.append(
-                {
-                    "date": day,
-                    "time": str(record["timestamp"]),
-                    "reason": "already on Garmin",
-                    "xiaomi_weight_kg": record["weight_kg"],
-                }
-            )
+            skipped.append(_skip(record, "already on Garmin"))
             continue
-        if matched is not None and matched["source"] in _MANUAL_SOURCES:
-            # The user's own row: never deleted, only reported.
-            skipped.append(
-                {
-                    "date": day,
-                    "time": str(record["timestamp"]),
-                    "reason": "Garmin holds a hand-typed weight for this weighing; it is never deleted",
-                    "xiaomi_weight_kg": record["weight_kg"],
-                }
-            )
+        if not covered and any(row["source"] in _MANUAL_SOURCES and _same_weighing(row["clock"], clock) for row in rows):
+            # The user's own row: never deleted, only reported. Checked across
+            # every row at this moment, not just the one _match returned: a
+            # bridge row can sit beside it and come first in the payload.
+            skipped.append(_skip(record, "Garmin holds a hand-typed weight for this weighing; it is never deleted"))
             continue
         if matched is not None and not _carries_composition(record):
             # Nothing better to write: deleting the bridge would lose the only data.
-            skipped.append(
-                {
-                    "date": day,
-                    "time": str(record["timestamp"]),
-                    "reason": "already on Garmin",
-                    "xiaomi_weight_kg": record["weight_kg"],
-                }
-            )
+            skipped.append(_skip(record, "already on Garmin"))
             continue
 
         reason = _implausibility(float(record["weight_kg"]), baseline)
         if reason is not None:
             # A refused entry is reported, never silently dropped; the user can
             # still write it deliberately via garmin_add_body_composition.
-            skipped.append(
-                {
-                    "date": day,
-                    "time": str(record["timestamp"]),
-                    "reason": reason,
-                    "xiaomi_weight_kg": record["weight_kg"],
-                }
-            )
+            skipped.append(_skip(record, reason))
             continue
 
         # A bridge pushed this day upstream as a bare weight, so the scale's
-        # composition could never land. Replace those copies, but only on a day
-        # that holds no composition at all and never a row of the user's own.
+        # composition could never land. The copies are deleted only after the
+        # write succeeds: deleting first would empty the day when the write is
+        # then refused.
+        echoes: list[_ExistingRow] = []
         if _carries_composition(record) and not covered:
-            echoes = [row for row in rows if _is_bridge_echo(row)]
+            echoes = [row for row in rows if _is_bridge_echo(row, float(record["weight_kg"]))]
             if any(row["pk"] is None for row in echoes):
-                skipped.append(
-                    {
-                        "date": day,
-                        "time": str(record["timestamp"]),
-                        "reason": "a bridged row on this day has no id, so it cannot be replaced safely",
-                        "xiaomi_weight_kg": record["weight_kg"],
-                    }
-                )
+                skipped.append(_skip(record, "a bridged row on this day has no id, so it cannot be replaced safely"))
                 continue
-            if echoes:
-                if dry_run:
-                    would_delete.extend(_brief_row(day, row) for row in echoes)
-                    dropped = {id(row) for row in echoes}
-                    days_rows[day] = [row for row in rows if id(row) not in dropped]
-                else:
-                    refused = False
-                    for row in echoes:
-                        if not _delete_row(client, day, row):
-                            failed.append({"date": day, "error": "could not delete the bridged row it replaces"})
-                            refused = True
-                            continue
-                        deleted.append(_brief_row(day, row))
-                        rows.remove(row)
-                    if refused:
-                        continue
 
         if dry_run:
+            would_delete.extend(_brief_row(day, row) for row in echoes)
             written.append(
                 {"date": day, "time": str(record["timestamp"]), "weight_kg": record["weight_kg"], "would_write": True}
             )
@@ -478,6 +472,24 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
                 "body_fat_pct": record.get("body_fat_pct"),
             }
         )
+
+        # Only now, with the composition row on Garmin and verified, are the
+        # bridged copies redundant. A refused delete is reported, never fatal:
+        # the data it was standing in for is already written.
+        for row in echoes:
+            error = _delete_row(client, day, row)
+            if error is None:
+                deleted.append(_brief_row(day, row))
+            else:
+                failed.append(
+                    {
+                        "date": day,
+                        "pk": row["pk"],
+                        "source": row["source"],
+                        "weight_kg": row["weight_kg"],
+                        "error": error,
+                    }
+                )
 
     already = [item for item in skipped if item["reason"] == "already on Garmin"]
     summary: dict[str, Any] = {

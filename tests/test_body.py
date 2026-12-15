@@ -108,6 +108,21 @@ class TestGetBodyComposition:
 
         assert oldest == {"date": "2025-09-20", "weight_kg": 70.2, "source": "MFP"}
 
+    def test_the_average_is_normalised_too(self, mock_get_client: MagicMock) -> None:
+        # The average is a measurement too, not a raw passthrough: the same
+        # float32 noise and the same 55.0-vs-55 applies.
+        mock_get_client.get_body_composition.side_effect = None
+        mock_get_client.get_body_composition.return_value = {
+            "dateWeightList": [{"calendarDate": "2026-01-01", "weight": 69800.0}],
+            "totalAverage": {"bodyFat": 16.199999809265137, "bodyWater": 55.0},
+        }
+
+        average = get_body_composition()["average"]
+
+        assert average["body_fat_pct"] == 16.2
+        assert average["body_water_pct"] == 55
+        assert isinstance(average["body_water_pct"], int)
+
     def test_full_metrics_are_returned(self, mock_get_client: MagicMock) -> None:
         latest = get_body_composition()["latest"]
 

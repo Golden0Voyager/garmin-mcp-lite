@@ -87,6 +87,14 @@ class TestAnnotations:
         for name in ("garmin_sync_weight", "garmin_sync_healthkit"):
             assert annotations_for(name).idempotentHint is True
 
+    def test_a_sync_that_can_delete_rows_is_destructive(self) -> None:
+        # garmin_sync_weight deletes a bridged bare weight before writing the
+        # scale's record; a client must see that before calling.
+        annotations = annotations_for("garmin_sync_weight")
+        assert annotations.readOnlyHint is False
+        assert annotations.destructiveHint is True
+        assert annotations.idempotentHint is True
+
     def test_local_tool_is_not_open_world(self) -> None:
         assert annotations_for("garmin_ledger_read").openWorldHint is False
 
