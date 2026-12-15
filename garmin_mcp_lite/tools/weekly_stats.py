@@ -17,7 +17,8 @@ def get_weekly_stats(
 
     days = {"week": 7, "month": 30, "year": 365}[period]
     end = client.today()
-    start = end - timedelta(days=days)
+    # Inclusive window: N days means the first day is N-1 before the last.
+    start = end - timedelta(days=days - 1)
 
     activities = client.get_activities_by_date(
         start.strftime("%Y-%m-%d"),
