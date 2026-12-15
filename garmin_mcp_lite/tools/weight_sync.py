@@ -15,7 +15,7 @@ from typing import Any
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import account_days_ago, account_today, as_dict, as_list
-from garmin_mcp_lite.tools.body import _account_offset, _ms, _write_composition, get_body_composition
+from garmin_mcp_lite.tools.body import _account_offset, _ms, _record, _write_composition, get_body_composition
 from garmin_mcp_lite.xiaomi import XiaomiError, fetch_weights
 
 # Each write costs three API calls (write, status probe, read-back), so a long
@@ -45,6 +45,27 @@ _MERGE_WINDOW_S = 120
 # Wider than the merge window on purpose: the scale's two rows arrive seconds
 # apart, but a row that made a round trip through Garmin can drift further.
 _MATCH_WINDOW_S = 180
+
+# A row carrying any of these holds more than a bare weight. The names overlap
+# between Garmin's flattened rows and a Mi Fitness record on purpose.
+_COMPOSITION_FIELDS = (
+    "body_fat_pct",
+    "body_water_pct",
+    "muscle_mass_kg",
+    "bone_mass_kg",
+    "bmi",
+    "visceral_fat",
+    "metabolic_age",
+    "physique_rating",
+    "basal_met",
+)
+
+# A bridge (MyFitnessPal and whatever else is linked) pushes the scale's weight
+# upstream with every metric stripped. Garmin's source names for rows a person
+# typed are all the user's own data, and INDEX_SCALE is what the scale's writes
+# look like: none of those may ever be deleted.
+_MANUAL_SOURCES = frozenset({"USER_SETTING", "MANUAL", "CHANGE_LOG"})
+_SCALE_SOURCE = "INDEX_SCALE"
 
 
 def _median(values: list[float]) -> float:
@@ -147,22 +168,73 @@ def _already_on_garmin(clocks: list[float | None], clock: float) -> bool:
     return any(value is None for value in clocks)
 
 
-def _window_clocks(client: Any, start: str, end: str) -> dict[str, list[float | None]]:
-    """Wall-clock times of every weigh-in Garmin holds in the window, by day.
+def _window_rows(client: Any, start: str, end: str) -> dict[str, list[dict[str, Any]]]:
+    """Every weigh-in Garmin holds in the window, by day, with what each one carries.
 
     `get_body_composition` collapses a day to a single row, so it cannot answer
-    "is this weighing already there" once a day holds more than one. `get_weigh_ins`
-    is the only view that shows all of them.
+    "is this weighing already there, and does it hold more than a bare weight".
+    `get_weigh_ins` is the only view that shows all of them.
     """
     payload = as_dict(client.get_weigh_ins(start, end))
-    days: dict[str, list[float | None]] = {}
+    days: dict[str, list[dict[str, Any]]] = {}
     for summary in as_list(payload.get("dailyWeightSummaries")):
         for raw in as_list(as_dict(summary).get("allWeightMetrics")):
             row = as_dict(raw)
             day = str(row.get("calendarDate") or "")
-            if day:
-                days.setdefault(day, []).append(_row_clock(row))
+            if not day:
+                continue
+            flat = _record(row)
+            days.setdefault(day, []).append(
+                {
+                    "clock": _row_clock(row),
+                    "has_composition": any(key in flat for key in _COMPOSITION_FIELDS),
+                    "source": str(flat.get("source") or ""),
+                    "pk": row.get("samplePk"),
+                    "weight_kg": flat.get("weight_kg"),
+                }
+            )
     return days
+
+
+def _window_clocks(client: Any, start: str, end: str) -> dict[str, list[float | None]]:
+    """Wall-clock times of every weigh-in Garmin holds in the window, by day."""
+    return {day: [row["clock"] for row in rows] for day, rows in _window_rows(client, start, end).items()}
+
+
+def _match(rows: list[dict[str, Any]], clock: float) -> dict[str, Any] | None:
+    """The Garmin row describing this weighing, preferring one with composition.
+
+    A row with no usable time can only be judged by its day, and treating it as
+    "not this weighing" would write a duplicate on top of it.
+    """
+    matches = [row for row in rows if row["clock"] is None or abs(row["clock"] - clock) <= _MATCH_WINDOW_S]
+    if not matches:
+        return None
+    return next((row for row in matches if row["has_composition"]), matches[0])
+
+
+def _carries_composition(record: dict[str, Any]) -> bool:
+    """Whether a Mi Fitness record holds metrics a bridge would have dropped."""
+    return any(record.get(key) is not None for key in _COMPOSITION_FIELDS)
+
+
+def _is_bridge_echo(row: dict[str, Any]) -> bool:
+    """A bare weight that is neither the user's own row nor one the scale wrote."""
+    return not row["has_composition"] and row["source"] not in _MANUAL_SOURCES and row["source"] != _SCALE_SOURCE
+
+
+def _brief_row(day: str, row: dict[str, Any]) -> dict[str, Any]:
+    """What a report says about a deleted row: enough to recognise it."""
+    return {"date": day, "weight_kg": row["weight_kg"], "source": row["source"]}
+
+
+def _delete_row(client: Any, day: str, row: dict[str, Any]) -> bool:
+    """Delete one Garmin row; False when Garmin refused (already gone, or transient)."""
+    try:
+        client.delete_weigh_in(str(row["pk"]), day)
+    except Exception:  # already gone, or a transient failure — never fatal to a sync
+        return False
+    return True
 
 
 def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
@@ -183,6 +255,12 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
     day, which is what lets a second weighing on the same day through while still
     recognising the first.
 
+    A bridged copy does not count as Garmin already having a weighing: a bridge
+    (MyFitnessPal and the like) pushes the scale's weight upstream with every
+    metric stripped. On a day that holds no body-composition record, those bare
+    copies are deleted and the scale's record is written instead. Rows the user
+    typed by hand are never deleted; such a day is reported with the reason.
+
     Weights that look wrong are refused, because Garmin keeps every entry and
     there is no undo: with ≥3 Garmin weigh-ins in the window, anything more
     than ±40% off their median is skipped (a 斤 mis-read is exactly 2× kg);
@@ -191,12 +269,13 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
     `garmin_add_body_composition` if it was genuine.
 
     Deleting a weigh-in in the Mi Fitness app does NOT remove it from Garmin:
-    this tool has no delete path. Remove stray entries in the Garmin Connect
-    app itself.
+    outside that one replacement, this tool has no delete path. Remove stray
+    entries in the Garmin Connect app itself.
 
-    THIS WRITES TO YOUR GARMIN ACCOUNT unless `dry_run` is true. There is no
-    undo through this tool. Call with `dry_run=true` first when the user has not
-    seen the numbers yet, then report what would be written.
+    THIS WRITES TO (and may delete bridged rows from) YOUR GARMIN ACCOUNT unless
+    `dry_run` is true. There is no undo through this tool. Call with
+    `dry_run=true` first when the user has not seen the numbers yet, then report
+    what would be written.
 
     Requires a one-time interactive login (`garmin-mcp-lite-xiaomi-login`),
     because Xiaomi's login needs a captcha and an SMS code. When the token is
@@ -245,23 +324,59 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
         offset_s = None
 
     try:
-        days_clocks = _window_clocks(client, account_days_ago(client, window), account_today(client))
+        days_rows = _window_rows(client, account_days_ago(client, window), account_today(client))
     except Exception:
         # Older garminconnect has no get_weigh_ins. Fall back to the day summary,
         # which cannot tell one weighing from another, so an occupied day counts as
         # taken rather than risking a duplicate on top of an untimed row.
-        days_clocks = {str(record.get("date")): [None] for record in existing.get("records", []) if record.get("date")}
+        days_rows = {
+            str(record.get("date")): [
+                {"clock": None, "has_composition": True, "source": "", "pk": None, "weight_kg": None}
+            ]
+            for record in existing.get("records", [])
+            if record.get("date")
+        }
 
     written: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
+    deleted: list[dict[str, Any]] = []
+    would_delete: list[dict[str, Any]] = []
     write_attempts = 0
     stopped_early: str | None = None
 
     for record in measurements:
         day = str(record["date"])
         clock = _measurement_clock(record)
-        if _already_on_garmin(days_clocks.get(day, []), clock):
+        rows = days_rows.get(day, [])
+        covered = any(row["has_composition"] for row in rows)
+        # Once a day holds composition, only those rows can prove this weighing is
+        # already there: a leftover bare row must not hide a new measurement.
+        matched = _match([row for row in rows if row["has_composition"]] if covered else rows, clock)
+
+        if matched is not None and matched["has_composition"]:
+            skipped.append(
+                {
+                    "date": day,
+                    "time": str(record["timestamp"]),
+                    "reason": "already on Garmin",
+                    "xiaomi_weight_kg": record["weight_kg"],
+                }
+            )
+            continue
+        if matched is not None and matched["source"] in _MANUAL_SOURCES:
+            # The user's own row: never deleted, only reported.
+            skipped.append(
+                {
+                    "date": day,
+                    "time": str(record["timestamp"]),
+                    "reason": "Garmin holds a hand-typed weight for this weighing; it is never deleted",
+                    "xiaomi_weight_kg": record["weight_kg"],
+                }
+            )
+            continue
+        if matched is not None and not _carries_composition(record):
+            # Nothing better to write: deleting the bridge would lose the only data.
             skipped.append(
                 {
                     "date": day,
@@ -285,6 +400,38 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
                 }
             )
             continue
+
+        # A bridge pushed this day upstream as a bare weight, so the scale's
+        # composition could never land. Replace those copies, but only on a day
+        # that holds no composition at all and never a row of the user's own.
+        if _carries_composition(record) and not covered:
+            echoes = [row for row in rows if _is_bridge_echo(row)]
+            if any(row["pk"] is None for row in echoes):
+                skipped.append(
+                    {
+                        "date": day,
+                        "time": str(record["timestamp"]),
+                        "reason": "a bridged row on this day has no id, so it cannot be replaced safely",
+                        "xiaomi_weight_kg": record["weight_kg"],
+                    }
+                )
+                continue
+            if echoes:
+                if dry_run:
+                    would_delete.extend(_brief_row(day, row) for row in echoes)
+                    dropped = {id(row) for row in echoes}
+                    days_rows[day] = [row for row in rows if id(row) not in dropped]
+                else:
+                    refused = False
+                    for row in echoes:
+                        if not _delete_row(client, day, row):
+                            failed.append({"date": day, "error": "could not delete the bridged row it replaces"})
+                            refused = True
+                            continue
+                        deleted.append(_brief_row(day, row))
+                        rows.remove(row)
+                    if refused:
+                        continue
 
         if dry_run:
             written.append(
@@ -350,9 +497,12 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
             "account_offset_hours": None if offset_s is None else round(offset_s / 3600, 2),
         },
         "written": written,
+        "deleted": deleted,
         "skipped": skipped,
         "failed": failed,
     }
+    if dry_run:
+        summary["would_delete"] = would_delete
     if stopped_early:
         summary["stopped_early"] = stopped_early
 
