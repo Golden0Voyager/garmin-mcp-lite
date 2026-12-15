@@ -379,6 +379,18 @@ class TestVerificationWarning:
 
 
 class TestWindow:
+    def test_the_default_window_is_a_month(self, mocks) -> None:
+        # A fortnight between syncs is normal; a 7-day default silently lost the
+        # days in between.
+        fetch, read, _write = mocks
+        fetch.return_value = []
+
+        result = weight_sync.sync_weight()
+
+        assert result["window_days"] == 30
+        fetch.assert_called_once_with(30)
+        read.assert_called_once_with(days=30, limit=120)
+
     def test_clamps_a_huge_window(self, mocks) -> None:
         fetch, _read, _write = mocks
         fetch.return_value = []
@@ -703,3 +715,40 @@ class TestReplacingBridgedRows:
 def _existing_row(clock: float | None, *, source: str = "INDEX_SCALE", has_composition: bool = True) -> dict:
     """One row of the get_weigh_ins view, as _window_rows normalises it."""
     return {"clock": clock, "has_composition": has_composition, "source": source, "pk": 1, "weight_kg": 71.0}
+
+
+class TestTravellingWithoutTheScale:
+    """Weeks of gym readings typed in while the scale sat at home.
+
+    Nothing about a typed row depends on the sync having data for that day, so a
+    trip is the easiest case there is - and the one worth pinning down, because
+    it is where a rule scoped by *day* rather than by *moment* would do damage.
+    """
+
+    def test_a_typed_row_on_a_day_the_scale_has_nothing_for_is_left_alone(self, bridge_mocks) -> None:
+        fetch, _read, _write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-20", 71.7, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-14", time="20:10:00", source="USER_SETTING", pk=7)
+        )
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        assert result["written"][0]["date"] == "2026-10-20"
+        assert result["deleted"] == []
+
+    def test_the_day_you_come_home_is_not_the_day_you_typed_in_the_gym(self, bridge_mocks) -> None:
+        # Same day, different hours: two measurements on two devices, not one
+        # weighing recorded twice. Both stay.
+        fetch, _read, _write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-20", 71.7, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-20", time="21:00:00", source="USER_SETTING", pk=7)
+        )
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        assert result["written"][0]["weight_kg"] == 71.7
+        assert result["deleted"] == []
