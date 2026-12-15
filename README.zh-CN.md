@@ -454,8 +454,11 @@ python test_e2e.py
 - 安全：小米错误不再引用可能带凭据的 payload；token 文件在 0700 目录里原子写入；验证码
   使用私有随机路径；`garmin_status` 不再轮换凭据；`garmin_ledger_read` 不接受调用方指定的
   目录；Registry 清单不再索要密码。
-- CI：tag 未通过测试套件就不能发布；第三方 action 全部钉到 commit SHA；verify 会把 PyPI
-  提供的 wheel 与本次构建产物逐字节比对。
+- 修复：只有写入前 Garmin 上不存在的行才能确认本次写入，待替换的桥接副本不会冒充新记录；
+  被拒绝的导入（FAILED/PROCESSING）在两个同步里都计为失败。
+- 新增：两个课表排期工具接受已有的 `workout_id`，可以重试排程而不重复上传模板。
+- CI：tag 未通过测试套件就不能发布；第三方 action 全部钉到 commit SHA；版本闸门覆盖
+  packages[].version 与 uv.lock；verify 会把 PyPI 提供的 wheel 与本次构建产物逐字节比对。
 
 ### 0.1.15
 - 说明：发版改为一条 tag 驱动的流水线 —— 只构建一次、对产物冒烟、用 OIDC 发 PyPI，
