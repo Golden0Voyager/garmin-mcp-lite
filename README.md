@@ -439,6 +439,33 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.15
+- Note: releasing now runs through one tag-driven pipeline: build once, smoke the
+  artifact, publish to PyPI over OIDC, then to the MCP Registry (which verifies
+  package ownership against the README on PyPI, so it has to come second), create
+  the GitHub release from that same artifact, and finally download what PyPI is
+  serving and handshake it. `publish-mcp.yml` is folded into it, because one tag
+  firing two publishers let the registry job run while PyPI was still uploading.
+- Note: `scripts/smoke_wheel_install.py` accepts `SMOKE_WHEEL`, so the pipeline
+  verifies the wheel it is about to publish rather than rebuilding an equivalent
+  one from the working tree.
+- Docs: Garmin Connect API notes (nested `summaryDTO`, field drift, backward date
+  search) committed with their date examples corrected to the account clock.
+- No tool behaviour changed in this release; it exists to exercise the pipeline on
+  a version where a failed run costs nothing.
+
+### 0.1.14
+- Fix: `garmin_delete_workout` accepts a JSON-quoted id (`'"1844464288"'`), which
+  the CLI hands over verbatim and the parser used to reject as non-numeric.
+- Fix: `garmin_training_plan` leaves `schedule_id` null when one `workoutId` maps
+  to several schedule ids, instead of guessing one and handing back an id that
+  answers 404.
+- Fix: the schedule-conflict list reports name and sport for rows that do not
+  embed the workout, via one shared row normalizer the plan tools also use.
+- Docs: `garmin_gear`'s response shape is documented in the tool table, and the
+  Chinese changelog no longer claims `conflicts` is an empty list on a failed
+  lookup — it is null, as the code returns.
+
 ### 0.1.13
 - Fix: `garmin_hrv_status` defaulted `date` to the machine's calendar day, while
   Garmin keys overnight HRV by the account's day. A host in another timezone
@@ -524,18 +551,6 @@ python test_e2e.py
 - New: `garmin_gear` accepts `gear_type` (`Shoes`, `Bike`, `Other`), and both it
   and `garmin_activity_detail` now expose both `distance_km` and
   `distance_used_km` for the same value.
-
-### 0.1.14
-- Fix: `garmin_delete_workout` accepts a JSON-quoted id (`'"1844464288"'`), which
-  the CLI hands over verbatim and the parser used to reject as non-numeric.
-- Fix: `garmin_training_plan` leaves `schedule_id` null when one `workoutId` maps
-  to several schedule ids, instead of guessing one and handing back an id that
-  answers 404.
-- Fix: the schedule-conflict list reports name and sport for rows that do not
-  embed the workout, via one shared row normalizer the plan tools also use.
-- Docs: `garmin_gear`'s response shape is documented in the tool table, and the
-  Chinese changelog no longer claims `conflicts` is an empty list on a failed
-  lookup — it is null, as the code returns.
 
 ### 0.1.12
 - New: `garmin_fastest_splits` — fastest rolling efforts at 1K, 1 mile, 5K, 10K, half and full marathon, with pace, date, and source activity.
