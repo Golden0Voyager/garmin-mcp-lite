@@ -187,12 +187,15 @@ chmod 755 /opt/garmin_ops/check_dad_token.sh
 bash -n /opt/garmin_ops/check_dad_token.sh   # 坏脚本不许进 cron
 /opt/garmin_ops/check_dad_token.sh
 WANT='*/10 * * * * /opt/garmin_ops/check_dad_token.sh >/dev/null 2>&1'
-crontab -l >/tmp/ct.guard 2>/dev/null || true
-# 清掉旧位置的条目，避免两个路径重复跑
-grep -vF '/opt/garmin_mcp_lite/check_dad_token.sh' /tmp/ct.guard > /tmp/ct.guard.new || true
-if ! grep -qF "$WANT" /tmp/ct.guard.new; then echo "$WANT" >> /tmp/ct.guard.new; fi
-crontab /tmp/ct.guard.new
-rm -f /tmp/ct.guard /tmp/ct.guard.new
+# 不用 /tmp 下的固定临时文件：另一个本地用户可以预建软链，或在 grep 与
+# crontab 之间篡改内容。整个更新在管道里完成。
+current=$(crontab -l 2>/dev/null | grep -vF '/opt/garmin_mcp_lite/check_dad_token.sh' || true)
+case "$current" in
+  *"$WANT"*) ;;
+  *) current="${current:+$current
+}$WANT" ;;
+esac
+printf '%s\n' "$current" | crontab -
 echo "  守卫已就位（每 10 分钟，只告警不重启）"
 REMOTE
 fi
