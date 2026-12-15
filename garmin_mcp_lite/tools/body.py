@@ -317,30 +317,40 @@ def _sendable(timestamp: str, offset_s: float | None, zone: tzinfo | None = None
     return wall.replace(tzinfo=timezone(timedelta(seconds=offset_s))).isoformat()
 
 
-def _read_back(client: Any, day: str, timestamp: str, value: float) -> bool:
+def _day_rows(client: Any, day: str) -> list[dict[str, Any]]:
+    """Every weigh-in Garmin holds on one day, raw."""
+    payload = as_dict(client.get_weigh_ins(day, day))
+    return [
+        as_dict(raw)
+        for summary in as_list(payload.get("dailyWeightSummaries"))
+        for raw in as_list(as_dict(summary).get("allWeightMetrics"))
+    ]
+
+
+def _read_back(client: Any, day: str, timestamp: str, value: float, before_pks: set[Any]) -> bool:
     """Whether the weighing we just wrote is actually on Garmin.
 
     A day can hold several rows, and one of them may be the bridged copy this
-    write replaced. Only a row at the same moment and with the same weight
-    counts; a bare weight on the right day does not.
+    write replaced — at the same moment and with the same weight. Only a row
+    that was not there before the write confirms it.
     """
     target = datetime.fromisoformat(timestamp).replace(tzinfo=UTC).timestamp()
     try:
-        payload = as_dict(client.get_weigh_ins(day, day))
+        rows = _day_rows(client, day)
     except Exception:
         # An old garminconnect has no such method: the day-level read is all we
         # have, and it cannot distinguish the new row from the bridged one.
         stored = _existing_on(client, day)
         return stored is not None and abs(float(stored["weight_kg"]) - value) < 0.2
-    for summary in as_list(payload.get("dailyWeightSummaries")):
-        for raw in as_list(as_dict(summary).get("allWeightMetrics")):
-            row = as_dict(raw)
-            wall = _ms(row.get("date"))
-            if wall is None:
-                continue
-            weight_kg = _to_kg(row.get("weight"))
-            if abs(wall - target) <= 180 and weight_kg is not None and abs(weight_kg - value) < 0.2:
-                return True
+    for row in rows:
+        if row.get("samplePk") in before_pks:
+            continue
+        wall = _ms(row.get("date"))
+        if wall is None:
+            continue
+        weight_kg = _to_kg(row.get("weight"))
+        if abs(wall - target) <= 180 and weight_kg is not None and abs(weight_kg - value) < 0.2:
+            return True
     return False
 
 
@@ -501,6 +511,12 @@ def _write_composition(
     state = _day_state(client, day)
     existing = state.get("existing")
     offset_s = account_offset_s if account_offset_s is not None else state.get("offset_s")
+    # Rows already on Garmin cannot confirm this write: one of them may be the
+    # bridged copy it replaces, at the same moment and weight.
+    try:
+        before_pks = {row.get("samplePk") for row in _day_rows(client, day)}
+    except Exception:
+        before_pks = set()
 
     try:
         raw = _upload(
@@ -551,7 +567,7 @@ def _write_composition(
         # `detailedImportResult` — so a missing status proves nothing either way.
         # Reading the weighing back is the only reliable confirmation, and it is
         # what caught this during live testing.
-        result["verified"] = _read_back(client, day, timestamp, value)
+        result["verified"] = _read_back(client, day, timestamp, value, before_pks)
         stored = _existing_on(client, day)
         if stored:
             result["stored"] = stored
