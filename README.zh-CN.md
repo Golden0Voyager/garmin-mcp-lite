@@ -74,7 +74,7 @@
 |:---|:---|
 | `garmin_body_composition` | 体重与体成分历史：体重、BMI、体脂率、体水分、肌肉量、骨量、内脏脂肪、代谢年龄。质量统一换算为千克，未测量的字段直接省略 |
 | `garmin_add_body_composition` | **写入**一条测量记录（体重必填，其余可选）。以 FIT 体成分文件上传，与 Garmin 自家 Index 体脂秤走同一条通道 |
-| `garmin_sync_weight` | **写入**小米体脂秤的称重记录到 Garmin。只补 Garmin 还没有的天，因此可重复执行。需先跑一次 `garmin-mcp-lite-xiaomi-login` |
+| `garmin_sync_weight` | **写入**小米体脂秤的称重记录到 Garmin。只补 Garmin 还没有的称重；若某天只有桥接的裸体重，会替换为秤的完整记录。默认回溯 30 天。需先跑一次 `garmin-mcp-lite-xiaomi-login` |
 | `garmin_sync_healthkit` | **写入** iPhone 快捷指令从苹果健康镜像过来的称重记录 —— 适用于 app 没有可读云端、但确实会写苹果健康的秤。同样幂等、带合理性校验。见[同步小米体脂秤](#同步小米体脂秤)一节 |
 
 > **`garmin_add_body_composition` 会写入你的 Garmin 账号**，本工具没有撤销能力。Garmin 不去重，同一天调用两次可能留下两条记录 —— 若当天已有数据，返回结果会带 `warning`。`weight` 单位是**千克**，超过 500 会被判定为误传克值并拒绝：读取接口在 API 层返回的是克，读改写是最容易踩的坑。Garmin 的上传接口不一定会返回状态，因此工具会回读当天数据，只有存储值与提交值一致时才返回 `verified: true`。
