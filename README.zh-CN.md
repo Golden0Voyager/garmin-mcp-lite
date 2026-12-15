@@ -257,7 +257,7 @@ printf '%s\n' \
  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | garmin-mcp-lite
 ```
 
-正常情况下会返回 `serverInfo`（版本号为本包版本）和全部 29 个工具。
+正常情况下会返回 `serverInfo`（版本号为本包版本）和全部 36 个工具。
 
 ## 同步小米体脂秤
 
@@ -401,7 +401,7 @@ uv run pytest --cov tests/
 python3 scripts/smoke_wheel_install.py
 ```
 
-当前语句覆盖率 100%，包含 `server.py` 里的 20 个工具注册表。
+当前语句覆盖率 100%，包含 `server.py` 里的 36 个工具注册表。
 `tests/test_server.py` 把工具名逐个钉死了，改名或漏注册会直接测试失败，
 而不是悄悄从客户端的 `tools/list` 里消失。
 
@@ -415,14 +415,14 @@ python test_e2e.py
 
 | | Taxuspt/garmin_mcp | garmin_mcp_lite |
 |:---|:---|:---|
-| 工具数量 | 80+ | 15 |
+| 工具数量 | 80+ | 36 |
 | 命名风格 | `mcp_garmin_get_activities_by_date` | `garmin_activities` |
 | 聚合查询 | 无 | `fields` 参数控制详情粒度 |
 | 成绩与纪录 | 无 | 成绩预测 + 个人纪录 |
 | 心率区间 | 无 | 区间边界 + 乳酸阈值 + FTP |
 | 健康深度 | 基础 | 血氧、呼吸、强度分钟、步数 |
 | 写操作 | 大量（体重/营养/装备） | 体重、跑步/骑行课表、赛事日历 |
-| Schema 开销 | 高 | 29 个工具共约 3k tokens |
+| Schema 开销 | 高 | 36 个工具共约 11.6k tokens |
 
 ## 变更记录
 
