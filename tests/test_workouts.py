@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from garmin_mcp_lite.tools.workouts import (
+    _build_target,
     _pace_to_speed,
     delete_workout,
     schedule_cycling_workout,
@@ -146,6 +149,17 @@ class TestScheduleRunningWorkout:
         res = schedule_running_workout(name="Run", date="2026-11-10", steady_km=5.0)
         assert "error" in res
         assert "schedule endpoint 500" in res["error"]
+
+    def test_a_schedule_failure_still_returns_the_uploaded_template_id(self, mock_get_client: MagicMock) -> None:
+        # The template is already on Garmin. Without its id, a retry uploads a
+        # second one and the first is orphaned.
+        mock_get_client.upload_workout.return_value = {"workoutId": 1003}
+        mock_get_client.schedule_workout.side_effect = RuntimeError("schedule endpoint 500")
+
+        res = schedule_running_workout(name="Run", date="2026-11-10", steady_km=5.0)
+
+        assert res["workout_id"] == 1003
+        assert res["uploaded"] is True
 
     def test_a_conflict_without_an_embedded_workout_still_names_itself(
         self, mock_get_client: MagicMock
@@ -487,3 +501,44 @@ class TestScheduleCyclingWorkout:
         res = schedule_cycling_workout(name="Ride", date="2026-11-12", steady_min=30.0)
         assert "error" in res
         assert "500 schedule" in res["error"]
+
+
+class TestPublishFailure:
+    def test_an_upload_exception_is_reported(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.side_effect = RuntimeError("upload down")
+
+        res = schedule_running_workout(name="Run", date="2026-11-10", steady_km=5.0)
+
+        assert "upload down" in res["error"]
+
+    def test_a_cycling_upload_exception_is_reported(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.side_effect = RuntimeError("upload down")
+
+        res = schedule_cycling_workout(name="Ride", date="2026-11-10", steady_min=30)
+
+        assert "upload down" in res["error"]
+
+
+class TestTargetResolution:
+    def test_a_single_pace_bound_is_rejected_instead_of_dropped(self, mock_get_client: MagicMock) -> None:
+        # Silently writing no.target produces a workout that does not do what
+        # was asked.
+        res = schedule_running_workout(name="Run", date="2026-11-10", steady_km=5.0, pace_max="6:00")
+
+        assert "error" in res
+        mock_get_client.upload_workout.assert_not_called()
+
+    def test_an_ftp_request_that_cannot_be_resolved_is_an_error(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_cycling_ftp.side_effect = RuntimeError("no FTP endpoint")
+
+        res = schedule_cycling_workout(name="Ride", date="2026-11-10", steady_min=30, target_ftp_pct_min=90)
+
+        assert "FTP" in res["error"]
+        mock_get_client.upload_workout.assert_not_called()
+
+
+class TestTargetBackstop:
+    def test_the_target_builder_itself_refuses_a_one_sided_pace(self) -> None:
+        # Direct call, so the guard is covered even when a caller validates first.
+        with pytest.raises(ValueError, match="pace_min and pace_max"):
+            _build_target(pace_min="5:30")

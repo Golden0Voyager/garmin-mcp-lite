@@ -3,6 +3,7 @@ from datetime import timedelta
 from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
+from garmin_mcp_lite.tools._common import missing_endpoint
 
 # Garmin's get_rhr_daily covers the whole window in one request. The per-day
 # readiness/summary scan below is only a fallback for accounts or client
@@ -15,7 +16,9 @@ def _bulk_resting_hr(client: Any, start: str, end: str) -> list[dict[str, Any]]:
     """Whole-window resting HR in one request; empty when unavailable."""
     try:
         rows = client.get_rhr_daily(start, end)
-    except Exception:
+    except Exception as exc:
+        if not missing_endpoint(exc):
+            raise
         return []
     if not isinstance(rows, list):
         return []
@@ -68,7 +71,11 @@ def get_hr_trend(
     start_str = start.strftime("%Y-%m-%d")
     end_str = end.strftime("%Y-%m-%d")
 
-    hr_data = _bulk_resting_hr(client, start_str, end_str)
+    try:
+        hr_data = _bulk_resting_hr(client, start_str, end_str)
+    except Exception as exc:
+        # A real failure must not become a 90-request scan; say what happened.
+        return {"error": f"Could not read resting HR from Garmin: {exc}", "period": period}
 
     if not hr_data:
         scan_dates = [(end - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days)]

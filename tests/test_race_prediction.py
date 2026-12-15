@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 
 from garmin_mcp_lite.tools.race_prediction import get_race_prediction
@@ -42,3 +43,15 @@ class TestRacePredictionErrors:
     def test_returns_error_dict(self, mock_get_client: MagicMock) -> None:
         mock_get_client.get_race_predictions.side_effect = Exception("boom")
         assert get_race_prediction()["error"] == "boom"
+
+
+class TestWindowBoundaries:
+    def test_the_window_is_the_number_of_days_it_claims(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.today.return_value = datetime(2026, 10, 30, tzinfo=UTC).date()
+        mock_get_client.get_race_predictions.side_effect = None
+        mock_get_client.get_race_predictions.return_value = []
+
+        get_race_prediction(period="90d")
+
+        kwargs = mock_get_client.get_race_predictions.call_args.kwargs
+        assert (date.fromisoformat(kwargs["enddate"]) - date.fromisoformat(kwargs["startdate"])).days == 89

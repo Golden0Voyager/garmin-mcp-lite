@@ -68,7 +68,8 @@ def get_race_prediction(period: Literal["today", "90d", "1y"] = "today") -> dict
 
     days = _WINDOW_DAYS.get(period, 90)
     end = client.today()
-    start = end - timedelta(days=days)
+    # Inclusive window: N days means the first day is N-1 before the last.
+    start = end - timedelta(days=days - 1)
     try:
         rows = _rows(
             client.get_race_predictions(

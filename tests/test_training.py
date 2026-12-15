@@ -186,7 +186,7 @@ class TestGetTrainingStatus:
         assert result["resting_hr"] == 48
 
     def test_resting_hr_falls_back_to_daily_summary(self, mock_get_client) -> None:
-        mock_get_client.get_training_readiness_range.side_effect = Exception("range unavailable")
+        mock_get_client.get_training_readiness_range.side_effect = AttributeError("no range endpoint")
         mock_get_client.get_training_readiness.return_value = [
             {"score": 85, "recoveryTime": 720, "sleepScore": 82, "calendarDate": "2026-06-18"}
         ]
@@ -258,3 +258,15 @@ class TestGetTrainingStatus:
         assert result["four_week_load"] is None
         assert result["fitness_age"] is None
         assert result["readiness"]["score"] == 85
+
+
+class TestNoRequestStorm:
+    def test_a_failed_range_call_is_not_retried_day_by_day(self, mock_get_client) -> None:
+        # Seven per-day requests after one failure is how a rate limit turns into
+        # a block.
+        mock_get_client.get_training_readiness_range.side_effect = Exception("429")
+
+        result = get_training_status()
+
+        assert "error" in result
+        assert mock_get_client.get_training_readiness.call_count == 0

@@ -257,22 +257,34 @@ def update_activity(
             }
 
     updated: list[str] = []
+    failed_fields: list[str] = []
+    # Each field is written independently: a refusal on one must not erase the
+    # report of the ones that already landed.
+    writes: list[tuple[str, Any]] = []
     if name is not None:
-        client.set_activity_name(target, name)
-        updated.append("name")
+        writes.append(("name", lambda: client.set_activity_name(target, name)))
     if description is not None:
-        client.set_activity_description(target, description)
-        updated.append("description")
+        writes.append(("description", lambda: client.set_activity_description(target, description)))
     if resolved_type is not None:
-        client.set_activity_type(
-            target,
-            resolved_type["typeId"],
-            resolved_type["typeKey"],
-            resolved_type["parentTypeId"],
+        writes.append(
+            (
+                "activity_type",
+                lambda: client.set_activity_type(
+                    target, resolved_type["typeId"], resolved_type["typeKey"], resolved_type["parentTypeId"]
+                ),
+            )
         )
-        updated.append("activity_type")
+    for field, write in writes:
+        try:
+            write()
+        except Exception:
+            failed_fields.append(field)
+        else:
+            updated.append(field)
 
     result: dict[str, Any] = {"activity_id": target, "updated": updated}
+    if failed_fields:
+        result["failed_fields"] = failed_fields
     try:
         detail = as_dict(client.get_activity(target))
     except Exception as e:  # the write may well have landed; say so instead of failing
