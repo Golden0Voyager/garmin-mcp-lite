@@ -47,6 +47,17 @@ jobs:
 
       - uses: astral-sh/setup-uv@v5
 
+      - name: server.json matches its schema
+        # The registry rejects the whole publish on a schema violation, and by the
+        # time that happens PyPI already has the upload: 0.1.15 died here with a
+        # 133-char description (limit 100) after publish-pypi succeeded. Validate
+        # before anything irreversible.
+        run: |
+          set -euo pipefail
+          uvx --from check-jsonschema==0.40.0 check-jsonschema \
+            --schemafile "$(python3 -c 'import json;print(json.load(open("server.json"))["$schema"])')" \
+            server.json
+
       - name: Build
         run: uv build
 
