@@ -67,7 +67,7 @@ def training_load_trend(days: int = 28, end: str | None = None) -> dict:
     whose record carries an earlier `calendarDate` is skipped rather than
     relabelled — otherwise yesterday's load would be reported as today's.
 
-    `days` defaults to 28 and is capped at 90; `end` defaults to the account's
+    `days` defaults to 28; values above 90 return an error. `end` defaults to the account's
     today. Cost: one request per day in the window, six at a time.
     """
     client = get_client()
@@ -215,10 +215,11 @@ def performance_trend(
 
     `endurance` and `hill` are Garmin's 0-100 scores; `running_tolerance` is the
     running load an athlete can currently absorb, against the load recent runs
-    produced — all three expressed in kilometres so they can be compared.
+    produced. Endurance and hill are unitless 0-100 scores; only
+    running_tolerance is expressed in kilometres.
 
     `garmin_training_status` reports today's values; this reports the direction
-    over a window. `weeks` defaults to 12 and is capped at 13 (90 days).
+    over a window. `weeks` defaults to 12; values above 13 (90 days) return an error.
 
     A metric Garmin cannot serve for the window reports its own `error` under
     that key instead of failing the whole call.
