@@ -427,6 +427,39 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.16
+- 修复：`garmin_sync_weight` 不再把桥接的裸体重当作「Garmin 已有这一天」。桥接服务
+  （MyFitnessPal 等）把秤的数据去掉全部指标再推上去，导致体成分永远写不进去。在该日
+  没有任何体成分记录时，先写入并验证秤的记录，再删除那些副本。只有同一次称重的副本
+  才会被删（同一时刻、体重相差 0.5 kg 以内、来源既非手输也非 INDEX_SCALE），手输行
+  永不触碰。
+- 修复：写入时间戳带账号时区（aware）。garminconnect 0.3.20 会把 naive 时间绑定到账号
+  时区，旧的「先换算成机器时区」做法会让跨时区的写入整体偏移。
+- 修复：FAILED / PROCESSING 的导入状态报告 written=false；回读按时刻与体重匹配刚写入的
+  那一行，而不是当天恰好排第一的行。
+- 新增：`garmin_body_composition` 读回 basalMet；float32 指标还原到它实际代表的小数位
+  （BMI 21.9 不再以 21.899999618530273 出现）。
+- 新增：`garmin_sync_weight` 默认回溯 30 天（原 7 天）。
+- 修复：`garmin_sync_healthkit` 同一 timestamp 保留更完整的一条；日期由 timestamp 派生；
+  窗口按账号时钟切分。
+- 修复：两个同步只有在缺少 get_weigh_ins 时才回退到日汇总；真实的 Garmin 失败会如实报告，
+  不再静默跳过所有称重。
+- 修复：`garmin_hr_trend` / `garmin_training_status` 的批量调用失败不再放大成最多九十次
+  逐日请求。
+- 修复：课表排期在单边配速或无法解析的 FTP 百分比时直接拒绝，而不是写成 no.target；上传
+  成功但排程失败会返回模板 id。
+- 修复：`garmin_update_activity` 报告哪些字段失败；`garmin_events` 返回 `garmin_delete_event`
+  需要的 event_id；`garmin_weekly_stats`、`garmin_race_prediction`、`garmin_fastest_splits`
+  的窗口恰好是 N 天。
+- 安全：小米错误不再引用可能带凭据的 payload；token 文件在 0700 目录里原子写入；验证码
+  使用私有随机路径；`garmin_status` 不再轮换凭据；`garmin_ledger_read` 不接受调用方指定的
+  目录；Registry 清单不再索要密码。
+- 修复：只有写入前 Garmin 上不存在的行才能确认本次写入，待替换的桥接副本不会冒充新记录；
+  被拒绝的导入（FAILED/PROCESSING）在两个同步里都计为失败。
+- 新增：两个课表排期工具接受已有的 `workout_id`，可以重试排程而不重复上传模板。
+- CI：tag 未通过测试套件就不能发布；第三方 action 全部钉到 commit SHA；版本闸门覆盖
+  packages[].version 与 uv.lock；verify 会把 PyPI 提供的 wheel 与本次构建产物逐字节比对。
+
 ### 0.1.15
 - 说明：发版改为一条 tag 驱动的流水线 —— 只构建一次、对产物冒烟、用 OIDC 发 PyPI，
   再发 MCP Registry（Registry 靠读 PyPI 上的 README 验证包所有权，所以必须排在后面），

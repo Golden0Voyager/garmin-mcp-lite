@@ -440,6 +440,50 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.16
+- Fix: `garmin_sync_weight` no longer treats a bridged bare weight as proof that
+  Garmin already has the day. A bridge (MyFitnessPal and the like) pushes the
+  scale's weight upstream stripped of every metric, which kept body fat off the
+  chart. On a day holding no composition record, the copies are deleted after the
+  scale's record has been written and verified. Only a copy of the same weighing
+  may be deleted — same moment, a weight within 0.5 kg, a source that is neither
+  hand-typed nor INDEX_SCALE — and hand-typed rows are never touched.
+- Fix: writes carry the account's zone as an aware timestamp. garminconnect 0.3.20
+  localises naive timestamps to the account zone, so pre-translating them into the
+  machine's zone shifted every write made from another timezone.
+- Fix: a FAILED or PROCESSING import status reports written=false, and the
+  read-back matches the row that was just written (by moment and weight) rather
+  than whichever row the day held first.
+- New: `garmin_body_composition` reads basalMet back, and float32 metrics are
+  rounded to the decimals they stand for (a BMI of 21.9 no longer arrives as
+  21.899999618530273).
+- New: `garmin_sync_weight` looks back 30 days by default (was 7).
+- Fix: `garmin_sync_healthkit` keeps the richer of two rows at one timestamp,
+  derives the day from the timestamp, and cuts its window on the account's clock.
+- Fix: both syncs fall back to the day summary only when get_weigh_ins is missing;
+  a real Garmin failure is reported instead of silently skipping every weighing.
+- Fix: a failed bulk call in `garmin_hr_trend` / `garmin_training_status` no longer
+  becomes a per-day scan of up to ninety requests.
+- Fix: the workout schedulers refuse a one-sided pace target or an unresolvable FTP
+  percentage instead of writing no.target, and return the template id when
+  scheduling fails after a successful upload.
+- Fix: `garmin_update_activity` reports which fields failed; `garmin_events`
+  returns the event_id `garmin_delete_event` needs; `garmin_weekly_stats`,
+  `garmin_race_prediction` and `garmin_fastest_splits` windows are exactly N days.
+- Security: Xiaomi errors no longer quote payloads that can carry credentials, the
+  token file is written atomically into a 0700 directory, the captcha image uses a
+  private random path, `garmin_status` no longer rotates credentials,
+  `garmin_ledger_read` takes no caller-chosen directory, and the registry manifest
+  no longer asks for a password.
+- Fix: a write is confirmed only by a row that was not on Garmin before it, so the
+  bridged copy being replaced cannot masquerade as the new record. Refused imports
+  (FAILED/PROCESSING) are reported as failures by both syncs.
+- New: both workout schedulers accept an existing `workout_id` to retry scheduling
+  without uploading a second template.
+- CI: a tag cannot publish without passing the test suite, third-party actions are
+  pinned to commit SHAs, the version gate covers packages[].version and uv.lock,
+  and verify compares the wheel PyPI serves against the run's own artifact.
+
 ### 0.1.15
 - Note: releasing now runs through one tag-driven pipeline: build once, smoke the
   artifact, publish to PyPI over OIDC, then to the MCP Registry (which verifies
