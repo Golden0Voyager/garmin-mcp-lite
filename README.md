@@ -266,7 +266,7 @@ printf '%s\n' \
  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | garmin-mcp-lite
 ```
 
-Expect a `serverInfo` line reporting this package's version, followed by all 29 tools.
+Expect a `serverInfo` line reporting this package's version, followed by all 36 tools.
 
 ## Syncing a Xiaomi Body-Fat Scale
 
@@ -411,7 +411,7 @@ python3 scripts/smoke_wheel_install.py
 ```
 
 The suite is at 100% statement coverage across every module, including the
-20-tool registry in `server.py`. `tests/test_server.py` pins the exact tool
+36-tool registry in `server.py`. `tests/test_server.py` pins the exact tool
 names, so a rename or a dropped `add_tool()` call fails a test instead of
 silently disappearing from a client's `tools/list`.
 
@@ -426,7 +426,7 @@ python test_e2e.py
 
 | | Taxuspt/garmin_mcp | garmin_mcp_lite |
 |:---|:---|:---|
-| Tool Count | 80+ | 15 |
+| Tool Count | 80+ | 36 |
 | Naming | `mcp_garmin_get_activities_by_date` | `garmin_activities` |
 | Deep Queries | No | `fields` parameter controls detail granularity |
 | Training Load | Basic | Acute load + load focus distribution |
@@ -435,7 +435,7 @@ python test_e2e.py
 | Health Depth | Basic | SpO2, respiration, intensity minutes, steps |
 | Race/Challenge | No | Events calendar + challenge progress |
 | Write Ops | Heavy (weight/nutrition/gear) | Weight, workouts, race events |
-| Schema cost | High | ~3k tokens for all 28 tools |
+| Schema cost | High | ~11.6k tokens for all 36 tools |
 
 ## Changelog
 
