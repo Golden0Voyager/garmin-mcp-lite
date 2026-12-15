@@ -15,7 +15,7 @@
 <!-- AI CONTEXT END -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://badge.fury.io/py/garmin-mcp-lite.svg)](https://badge.fury.io/py/garmin-mcp-lite)
 
 *Read this in other languages: [English](README.md), [简体中文](README.zh-CN.md).*
@@ -29,7 +29,7 @@ It exposes **36 precisely-curated endpoints** for deep analysis of running, cycl
 ## Core Tools (36)
 
 Every tool carries MCP effect annotations: `readOnlyHint` for the 27 that change
-nothing, `destructiveHint` for the three that delete a record or overwrite a
+nothing, `destructiveHint` for the four that delete a record or overwrite a
 field, `idempotentHint` for the calls that leave the account where the previous
 call left it, and `openWorldHint` for everything that talks to Garmin. A client
 can use them to auto-approve reads and ask before writes instead of treating all
@@ -40,6 +40,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 | Tool | Functionality |
 |:---|:---|
 | `garmin_status` | Check both one-time logins (Garmin required, Mi Fitness optional), report the exact command to run next when something is missing or expired, and name the timezone the date-based tools key their days by (`timezone.name` / `timezone.source`). |
+| `garmin_ledger_read` | Read one local daily ledger JSON document (`date` required, YYYY-MM-DD). The directory comes from `GARMIN_LEDGER_DIR`, never from the caller; no network access, no writes. |
 
 ### 🏃 Activity & Training
 
@@ -99,7 +100,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 
 | Tool | Functionality |
 |:---|:---|
-| `garmin_gear` | Get your shoe/bike gear list and their **real cumulative mileage**. Optional `gear_type` filter (`Shoes`, `Bike`, `Other`). Response: `{"count": 2, "gear": [{"id", "name", "type", "brand", "model", "distance_km", "distance_used_km", "max_distance_km", "retired", "default"}]}` — read mileage from `distance_km` (alias `distance_used_km`), and the filter matches `type`. |
+| `garmin_gear` | Get your shoe/bike gear list and their **real cumulative mileage**. Optional `gear_type` filter (`Shoes`, `Bike`, `Other`). Response: `{"count": 2, "gear": [{"id", "name", "type", "distance_km", "distance_used_km", "max_distance_km", "retired", "default"}]}` — read mileage from `distance_km` (alias `distance_used_km`), and the filter matches `type`. |
 | `garmin_device` | Get connected device info: firmware version, **update availability**, primary device status, and registration date. |
 
 ## Quickstart
@@ -434,7 +435,7 @@ python test_e2e.py
 | Zones | No | HR zone boundaries + lactate threshold + FTP |
 | Health Depth | Basic | SpO2, respiration, intensity minutes, steps |
 | Race/Challenge | No | Events calendar + challenge progress |
-| Write Ops | Heavy (weight/nutrition/gear) | Weight, workouts, race events |
+| Write Ops | Heavy (weight/nutrition/gear) | Weight, workouts, race events, activity metadata |
 | Schema cost | High | ~11.6k tokens for all 36 tools |
 
 ## Changelog
