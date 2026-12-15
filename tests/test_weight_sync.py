@@ -601,18 +601,20 @@ class TestReplacingBridgedRows:
         assert write.call_args.kwargs["body_fat"] == 16.3
         assert result["deleted"] == [{"date": "2026-10-18", "weight_kg": 71.9, "source": "MFP"}]
 
-    def test_every_bridged_row_of_the_day_is_deleted(self, bridge_mocks) -> None:
+    def test_every_bridged_row_of_the_weighing_is_deleted(self, bridge_mocks) -> None:
+        # The bridge can leave two copies of the same weighing (a stale one and a
+        # fresh one); both describe this moment, so both go.
         fetch, _read, write, client = bridge_mocks
         fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
         client.get_weigh_ins.return_value = _weigh_ins(
-            _garmin_row("2026-10-18", weight_kg=72.1, pk=41),
-            _garmin_row("2026-10-18", time="21:00:00", weight_kg=71.7, pk=42),
+            _garmin_row("2026-10-18", weight_kg=71.9, pk=41),
+            _garmin_row("2026-10-18", time="07:01:00", weight_kg=71.8, pk=42),
         )
 
         result = weight_sync.sync_weight()
 
         assert client.delete_weigh_in.call_count == 2
-        assert {item["weight_kg"] for item in result["deleted"]} == {72.1, 71.7}
+        assert {item["weight_kg"] for item in result["deleted"]} == {71.9, 71.8}
 
     def test_a_hand_typed_weight_is_never_deleted(self, bridge_mocks) -> None:
         fetch, _read, write, client = bridge_mocks
@@ -637,6 +639,58 @@ class TestReplacingBridgedRows:
         client.delete_weigh_in.assert_not_called()
         write.assert_not_called()
         assert result["skipped"][0]["reason"] == "already on Garmin"
+
+    def test_a_bridge_row_at_another_hour_is_not_deleted(self, bridge_mocks) -> None:
+        # Two weighings on one day: the bridge copy belongs to the 21:00 reading,
+        # not to the 07:00 one being written.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-18", time="21:00:00", weight_kg=71.9, pk=42)
+        )
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_an_untimed_bridge_row_is_not_deleted(self, bridge_mocks) -> None:
+        # Without a clock it cannot be tied to this weighing.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
+        row = client.get_weigh_ins.return_value["dailyWeightSummaries"][0]["allWeightMetrics"][0]
+        del row["date"]
+        row.pop("timestampGMT", None)
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_an_unverified_write_keeps_the_bridge_row(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
+        write.return_value = {"written": True, "verified": False}
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        assert result["deleted"] == []
+
+    def test_a_write_without_verification_keeps_the_bridge_row(self, bridge_mocks) -> None:
+        # Garmin sometimes answers with no import status at all; absent is not
+        # the same as confirmed.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
+        write.return_value = {"written": True}
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        assert result["deleted"] == []
 
     def test_a_second_weighing_on_a_covered_day_is_written(self, bridge_mocks) -> None:
         # The day already holds a composition row at 07:00; the 22:00 weighing is

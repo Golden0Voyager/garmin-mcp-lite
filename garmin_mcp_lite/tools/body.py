@@ -1,5 +1,5 @@
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
@@ -280,24 +280,46 @@ def _account_offset(client: Any, start: str, end: str) -> float | None:
 
 
 def _sendable(timestamp: str, offset_s: float | None) -> str:
-    """The date string that makes Garmin store `timestamp` as the wall clock.
+    """The timestamp, expressed in the account's zone.
 
-    garminconnect builds the FIT file with `time.mktime(dt.timetuple())`, which
-    reads a naive datetime as the *machine's* local time, and Garmin then renders
-    that instant in the *account's* display zone. The two agree only while the
-    machine sits in the account's zone — measured on the live account: the same
-    07:30 sent from a laptop in New York came back as 19:30, twelve hours off,
-    after which it no longer matched the scale and was written a second time.
-
-    So what goes out is the instant, expressed in whatever zone this machine is
-    in. With a matching zone the string is the timestamp itself, and with no zone
-    known — `offset_s` is None — it is left alone rather than guessed at.
+    garminconnect 0.3.20 attaches the account's zone to a naive datetime
+    (`_localize`) and then takes the aware `datetime.timestamp()`. An earlier
+    version read naive strings with `time.mktime`, i.e. as machine-local, so the
+    write path used to pre-translate into the machine's zone — and under the new
+    semantics that shifted a weighing by the difference between the two zones.
+    Sending an aware string keeps that call from touching it at all.
     """
     if not offset_s:
         return timestamp
     wall = datetime.fromisoformat(timestamp)
-    instant = wall.replace(tzinfo=UTC).timestamp() - offset_s
-    return datetime.fromtimestamp(instant).isoformat()
+    return wall.replace(tzinfo=timezone(timedelta(seconds=offset_s))).isoformat()
+
+
+def _read_back(client: Any, day: str, timestamp: str, value: float) -> bool:
+    """Whether the weighing we just wrote is actually on Garmin.
+
+    A day can hold several rows, and one of them may be the bridged copy this
+    write replaced. Only a row at the same moment and with the same weight
+    counts; a bare weight on the right day does not.
+    """
+    target = datetime.fromisoformat(timestamp).replace(tzinfo=UTC).timestamp()
+    try:
+        payload = as_dict(client.get_weigh_ins(day, day))
+    except Exception:
+        # An old garminconnect has no such method: the day-level read is all we
+        # have, and it cannot distinguish the new row from the bridged one.
+        stored = _existing_on(client, day)
+        return stored is not None and abs(float(stored["weight_kg"]) - value) < 0.2
+    for summary in as_list(payload.get("dailyWeightSummaries")):
+        for raw in as_list(as_dict(summary).get("allWeightMetrics")):
+            row = as_dict(raw)
+            wall = _ms(row.get("date"))
+            if wall is None:
+                continue
+            weight_kg = _to_kg(row.get("weight"))
+            if abs(wall - target) <= 180 and weight_kg is not None and abs(weight_kg - value) < 0.2:
+                return True
+    return False
 
 
 def _upload_status(raw: Any) -> str | None:
@@ -495,14 +517,20 @@ def _write_composition(
     status = _upload_status(raw)
     if status:
         result["garmin_status"] = status
+        # "FAILED" is not a written entry. Garmin also answers PROCESSING, which
+        # means the upload is not on the account yet.
+        if status not in ("SUCCESS", "COMPLETED"):
+            result["written"] = False
+            return result
+        result["verified"] = True
     else:
         # Garmin's upload endpoint answers with a body whose shape varies by
         # account and API version — sometimes empty, sometimes without
         # `detailedImportResult` — so a missing status proves nothing either way.
-        # Reading the day back is the only reliable confirmation, and it is what
-        # caught this during live testing.
+        # Reading the weighing back is the only reliable confirmation, and it is
+        # what caught this during live testing.
+        result["verified"] = _read_back(client, day, timestamp, value)
         stored = _existing_on(client, day)
-        result["verified"] = stored is not None and abs(float(stored["weight_kg"]) - value) < 0.2
         if stored:
             result["stored"] = stored
 

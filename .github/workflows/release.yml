@@ -26,11 +26,16 @@ env:
   MCP_PUBLISHER_VERSION: v1.8.1
 
 jobs:
+  test:
+    # Reuse ci.yml rather than a second copy of the commands, so the release gate
+    # cannot drift away from what a pull request is held to.
+    uses: ./.github/workflows/ci.yml
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Tag matches the declared versions
         # 0.1.11 reached the registry while PyPI was still on 0.1.10, because
@@ -41,11 +46,13 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           py="$(grep -m1 '^version = ' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')"
           reg="$(python3 -c 'import json;print(json.load(open("server.json"))["version"])')"
-          echo "tag=$tag pyproject=$py server.json=$reg"
+          lock="$(python3 -c 'import tomllib; d=tomllib.load(open("uv.lock","rb")); print(next(p["version"] for p in d["package"] if p["name"] == "garmin-mcp-lite"))')"
+          echo "tag=$tag pyproject=$py server.json=$reg uv.lock=$lock"
           test "$tag" = "$py"
           test "$tag" = "$reg"
+          test "$tag" = "$lock"
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
 
       - name: server.json matches its schema
         # The registry rejects the whole publish on a schema violation, and by the
@@ -61,7 +68,7 @@ jobs:
       - name: Build
         run: uv build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist
           path: dist/*
@@ -72,12 +79,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: dist
           path: dist
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
       - name: Install the built wheel lock-free and handshake
         # SMOKE_WHEEL makes the script test the uploaded artifact instead of
         # rebuilding an equivalent one from the working tree.
@@ -88,18 +95,20 @@ jobs:
           python3 scripts/smoke_wheel_install.py
 
   publish-pypi:
-    needs: [build, smoke]
+    # test is the same CI workflow a pull request runs: a tag must not be able to
+    # publish a build that never passed the test suite.
+    needs: [build, test, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi # must match the Environment name on the PyPI publisher
     permissions:
       id-token: write # Trusted Publishing: no token, no secret
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: dist
           path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           # A retried run must skip the files that already landed. This is the
           # action's own input; --check-url belongs to `uv publish` and does not
@@ -113,7 +122,7 @@ jobs:
     permissions:
       id-token: write # mcp-publisher login github-oidc
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
 
@@ -148,8 +157,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: dist
           path: dist
@@ -171,8 +180,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
 
       - name: Assert PyPI serves the bytes this run built
         # Downloads the wheel the index actually serves and checks it against the
@@ -194,8 +207,13 @@ jobs:
           dest="$RUNNER_TEMP/$(basename "$url")"
           curl --fail --silent --show-error --location "$url" --output "$dest"
           echo "${sha}  $dest" | sha256sum --check --strict
+          # The JSON digest only proves the file is intact. Comparing against this
+          # run's own artifact is what proves the upload is the build that passed
+          # the gates — a tampered or half-uploaded wheel fails here.
+          echo "artifact: $(sha256sum dist/*.whl)"
+          cmp --silent "$dest" dist/*.whl
+          echo "PyPI serves exactly the artifact this run built"
           echo "SMOKE_WHEEL=$dest" >> "$GITHUB_ENV"
-          echo "PyPI wheel digest matches the JSON API"
 
       - name: Install that wheel lock-free and handshake
         run: python3 scripts/smoke_wheel_install.py
