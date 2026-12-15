@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from unittest.mock import MagicMock
 
 from garmin_mcp_lite.tools.records import get_fastest_splits, get_personal_records
@@ -93,3 +94,17 @@ class TestFastestSplits:
         result = get_fastest_splits()
 
         assert [split["distance"] for split in result["splits"]] == ["400m", "2k"]
+
+
+class TestWindowBoundaries:
+    def test_the_window_is_the_number_of_days_it_claims(self, mock_get_client: MagicMock, monkeypatch) -> None:
+        from garmin_mcp_lite.tools import _common
+
+        monkeypatch.setattr(_common, "account_today", lambda _c: "2026-10-30")
+        mock_get_client.get_fastest_splits.side_effect = None
+        mock_get_client.get_fastest_splits.return_value = []
+
+        get_fastest_splits(period="90d")
+
+        start, end = mock_get_client.get_fastest_splits.call_args.args[:2]
+        assert (date.fromisoformat(end) - date.fromisoformat(start)).days == 89
