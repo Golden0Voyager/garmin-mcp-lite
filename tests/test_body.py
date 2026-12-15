@@ -584,11 +584,12 @@ class TestZoneCalibration:
         assert body_mod._account_offset(mock_get_client, "2026-09-30", "2026-10-30") is None
 
     def test_the_sent_string_round_trips_to_the_wall_clock(self) -> None:
-        # garminconnect reads the string as machine-local; Garmin renders the
-        # resulting instant in the account's zone. Composing the two has to give
-        # back the clock the scale showed.
+        # The string carries the account's zone, so parsing it must give back the
+        # instant the scale showed — whatever the machine's own zone is. (The old
+        # form ran it through time.mktime, which was the old library's reading and
+        # only held on a machine already in the account's zone.)
         sent = body_mod._sendable("2026-11-01T08:00:00", 8 * 3600)
-        instant = time.mktime(datetime.fromisoformat(sent).timetuple())
+        instant = datetime.fromisoformat(sent).timestamp()
 
         assert datetime.fromtimestamp(instant, UTC) == datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
 
