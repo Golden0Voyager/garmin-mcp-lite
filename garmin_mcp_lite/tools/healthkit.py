@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +91,10 @@ def _normalise(entry: Any) -> dict[str, Any] | None:
         datetime.strptime(day, "%Y-%m-%d")
     except ValueError:
         return None
+    # The day is the timestamp's day whenever there is one. A Shortcut that wrote
+    # a different `date` would otherwise be matched on one day and written on
+    # another, so every re-run would add it again.
+    day = timestamp[:10]
 
     record: dict[str, Any] = {
         "timestamp": timestamp,
@@ -193,19 +197,31 @@ def sync_healthkit(days: int = 30, dry_run: bool = False) -> dict:
     except OSError as exc:
         return {"error": f"Could not read the bridge file: {exc}", "written": []}
 
-    # Identical timestamps are the same measurement appended twice.
-    seen: set[str] = set()
+    # Identical timestamps are the same measurement appended twice. Keep the
+    # richer one: a Shortcut that writes weight first and composition second must
+    # not lose the composition.
+    by_timestamp: dict[str, dict[str, Any]] = {}
     duplicates = 0
-    unique: list[dict[str, Any]] = []
     for record in records:
-        if record["timestamp"] in seen:
+        previous = by_timestamp.get(record["timestamp"])
+        if previous is not None:
             duplicates += 1
+            if len(record) > len(previous):
+                by_timestamp[record["timestamp"]] = record
         else:
-            seen.add(record["timestamp"])
-            unique.append(record)
+            by_timestamp[record["timestamp"]] = record
+    unique = list(by_timestamp.values())
 
     window = max(1, min(int(days), _MAX_DAYS))
-    cutoff = (datetime.now() - timedelta(days=window)).strftime("%Y-%m-%d")
+
+    try:
+        client = get_client()
+    except Exception as exc:
+        return {"error": str(exc), "written": []}
+
+    # Cut on the account's day: the machine's clock is a different day for part of
+    # every day, and would silently drop (or include) a boundary weighing.
+    cutoff = account_days_ago(client, window)
     in_window = [record for record in unique if record["date"] >= cutoff]
 
     # Every weighing becomes its own entry, the same rule as the Xiaomi sync:
@@ -219,19 +235,19 @@ def sync_healthkit(days: int = 30, dry_run: bool = False) -> dict:
     baseline = _baseline_weight(existing)
 
     try:
-        client = get_client()
-    except Exception as exc:
-        return {"error": str(exc), "written": []}
-
-    try:
         offset_s = _account_offset(client, account_days_ago(client, window), account_today(client))
     except Exception:
         offset_s = None
 
     try:
         days_clocks = _window_clocks(client, account_days_ago(client, window), account_today(client))
-    except Exception:
+    except AttributeError:
+        # Only "this garminconnect has no get_weigh_ins" may degrade. A 401, a 429
+        # or a network error is a real failure: pretending otherwise would skip
+        # every weighing instead of reporting it.
         days_clocks = {str(record.get("date")): [None] for record in existing.get("records", []) if record.get("date")}
+    except Exception as exc:
+        return {"error": f"Could not read Garmin weigh-ins: {exc}", "written": []}
 
     written: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
