@@ -454,8 +454,9 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
             metabolic_age=int(record["metabolic_age"]) if record.get("metabolic_age") else None,
             account_offset_s=offset_s,
         )
-        if result.get("error"):
-            failed.append({"date": day, "error": result["error"]})
+        if result.get("error") or result.get("written") is not True:
+            # A FAILED/PROCESSING import carries no error but is not a write either.
+            failed.append({"date": day, "error": result.get("error") or result.get("garmin_status") or "not written"})
             if result.get("rate_limited"):
                 # Every remaining write would hit the same wall, and hammering it
                 # only lengthens the block. Stopping is safe precisely because the
