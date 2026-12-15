@@ -426,6 +426,27 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.15
+- 说明：发版改为一条 tag 驱动的流水线 —— 只构建一次、对产物冒烟、用 OIDC 发 PyPI，
+  再发 MCP Registry（Registry 靠读 PyPI 上的 README 验证包所有权，所以必须排在后面），
+  用同一份产物建 GitHub Release，最后把 PyPI 实际提供的包下载回来做握手。
+  `publish-mcp.yml` 已并入其中：一个 tag 同时触发两个发布者，会让 Registry 在
+  PyPI 还在上传时就开跑。
+- 说明：`scripts/smoke_wheel_install.py` 支持 `SMOKE_WHEEL`，流水线校验的是
+  「即将上传的那个 wheel」，而不是从工作区重新构建的等价物。
+- 文档：收录 Garmin Connect API 笔记（`summaryDTO` 嵌套、字段漂移、日期回溯），
+  其中日期示例已改为账号时钟口径。
+- 本次不改变任何工具行为，存在的意义是让流水线在一个「跑挂了也不心疼」的版本上跑通。
+
+### 0.1.14
+- 修复：`garmin_delete_workout` 接受带 JSON 引号的 id（`'"1844464288"'`），
+  CLI 会原样传入，此前被当成非数字拒绝。
+- 修复：同一 `workoutId` 对应多个 schedule id 时，`garmin_training_plan` 的
+  `schedule_id` 保持 null，而不是猜一个必然 404 的 id。
+- 修复：冲突列表对未内嵌 workout 的行也能报出名称与运动类型，行归一化与计划工具共用同一实现。
+- 文档：工具表补 `garmin_gear` 的返回结构；中文变更记录不再声称查询失败时 `conflicts`
+  为空列表——代码返回的是 null。
+
 ### 0.1.13
 - 修复：`garmin_hrv_status` 的默认 `date` 取的是机器本地日期，而 Garmin 按账号资料时区切日，
   机器在另一时区时会取到相邻的那一夜（跨日界线差一天）。默认值改为 `client.today()`，
@@ -484,15 +505,6 @@ python test_e2e.py
   （`days` 数组），无需逐日调用。`days=1` 保持原有单日返回形状不变。
 - 新增：`garmin_gear` 支持 `gear_type` 过滤（`Shoes`、`Bike`、`Other`）；它与
   `garmin_activity_detail` 同时输出 `distance_km` 与 `distance_used_km`（同一数值）。
-
-### 0.1.14
-- 修复：`garmin_delete_workout` 接受带 JSON 引号的 id（`'"1844464288"'`），
-  CLI 会原样传入，此前被当成非数字拒绝。
-- 修复：同一 `workoutId` 对应多个 schedule id 时，`garmin_training_plan` 的
-  `schedule_id` 保持 null，而不是猜一个必然 404 的 id。
-- 修复：冲突列表对未内嵌 workout 的行也能报出名称与运动类型，行归一化与计划工具共用同一实现。
-- 文档：工具表补 `garmin_gear` 的返回结构；中文变更记录不再声称查询失败时 `conflicts`
-  为空列表——代码返回的是 null。
 
 ### 0.1.12
 - 新增：`garmin_fastest_splits` —— Garmin 记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与来源活动。
