@@ -4,10 +4,15 @@
 > **统计口径**：从会话归档拉取全部 bash 调用并分类。真实 MCP 调用约 206 次：`activity_detail` 36、`activities` 34、`garmin_health` 33、`training_plan` 19、`delete_workout` 14、`gear` 14、`training_status` 14、`hrv_status` 13、`schedule_running_workout` 7，其余 ≤5。
 > **范围声明**：本文**只收录工具侧缺陷与接口设计问题**。手表未及时同步导致的晨间空值（sleep/HRV 为 null、Activities 计数 0、Readiness 滞后一天）属于使用时序问题，已按要求排除，不列入。
 > **结论先行**：读数据通路（`activities` / `activity_detail` / `health` / `training_status`）基本可靠，硬错误率极低；问题集中在**写排课通路的 id 语义**与 `training_plan` 的单条截断。
+>
+> **修复状态（2026-12-14 复核 v0.1.14 / `eadc7ce`）**：**F-01、F-02、F-04、F-05 已修复并实测通过**；F-03、F-06 ~ F-10 仍待处理。复核方式为 reconnect 服务后按下列验收标准逐项实调。原始记录保留在下方各条内，已修复条目追加"修复证据"，便于对照修复前后行为。
 
 ---
 
-## F-01【P1】`training_plan` 返回的 `schedule_id` 不能用于删除
+## F-01【P1】`training_plan` 返回的 `schedule_id` 不能用于删除 —— ✅ 已修复（v0.1.14）
+
+> **修复证据（2026-12-14）**：`adcd62e fix(training): consume the shared normalizer; never guess an ambiguous id`。
+> 实测 `garmin_scheduled_workouts --start 2026-12-13 --days 5` 返回的 `schedule_id` = 创建排期时的 POST 响应 id（`1871918716`，与 12.14 排课回执一致），日历 item id 单独以 `calendar_item_id` 字段返回（当前为 `null`），不再冒充 `schedule_id`。原"日历 item id 冒充 schedule_id"的猜测路径已移除。
 
 - **模块**：`garmin_mcp_lite/tools/training.py::get_training_plan`
 - **现象**：用 `training_plan` 读到的 `schedule_id` 调 `delete_workout(schedule_id=...)`，稳定 404：`API Error 404 - No workout found for workout schedule = <id>`。
@@ -19,7 +24,9 @@
 - **修复建议**：返回真实的 `workoutScheduleId`（可用 `get_scheduled_workouts_by_period` 按 `calendarDate + workoutId` 映射），回填的 item id 应改名 `calendar_item_id` 单独返回，不要冒充 `schedule_id`。
 - **验收**：`training_plan` 读到的 `schedule_id` 能成功传给 `delete_workout` 完成撤排。
 
-## F-02【P1】`training_plan` 同日多堂只返回第一堂
+## F-02【P1】`training_plan` 同日多堂只返回第一堂 —— ✅ 已修复（v0.1.14）
+
+> **修复证据（2026-12-14）**：`get_training_plan` 现在返回顶层的首堂字段（向后兼容）+ `workouts` 数组（当天全量），docstring 已写明"a day can carry two sessions"；同时新增 `garmin_scheduled_workouts` 覆盖日期窗口，正是原验收标准里提到的 `list_scheduled_workouts` 能力。实测 `--start 2026-12-13 --days 5` → `count: 3`，逐日条目（12.14 / 12.15 / 12.16）均正确列出；单日调用返回 `workouts_count`。
 
 - **模块**：`garmin_mcp_lite/tools/training.py::get_training_plan`（`workout = day_workouts[0]`）
 - **现象**：同一天排了两堂时，`training_plan` 永远只显示旧的第一堂，新排的读不到。
@@ -35,7 +42,12 @@
 - **修复建议**：排课前查当天占用，有占用时返回冲突信息（列出现有条目 id/名称），或提供 `replace=true` 选项先撤旧再排新。
 - **验收**：对已占用日期排课返回明确的冲突结果而非静默成功。
 
-## F-04【P1】新建条目立即删除 404——最终一致性无提示、id 来源三套不一致
+## F-04【P1】新建条目立即删除 404——最终一致性无提示、id 来源三套不一致 —— ✅ 已修复（v0.1.14）
+
+> **修复证据（2026-12-14 实测）**：v0.1.14 起 `schedule_running_workout` 返回的 `schedule_id` 即创建响应的 `workoutScheduleId`（`adcd62e` 的 shared normalizer，不再猜 id）。在同一秒内 create → delete 全部成功：
+> - create `verify-C` → `schedule_id=1872756109` → `delete_workout --schedule-id 1872756109` → `{"ok": true, "unscheduled": true}`（**无等待**）；
+> - `verify-A`/`verify-B`/`verify-D` 同法删除全部成功，12.13 回读 `has_workout: false`。
+> 原"新建条目短期不可删"的结论因此**归因更正**：当年 404 是 0.1.13 解析出的 id 不对，不是最终一致性窗口。最终一致性假设**未被证实**。
 
 - **模块**：`schedule_running_workout` / `delete_workout`（`garminconnect` 的 `schedule_workout` / `unschedule_workout`）
 - **现象**：刚创建一条测试课（2026-12-19 `tmp-delete-test`），立即用三种 id 删除全部 404：
@@ -48,7 +60,10 @@
 - **修复建议**：在 `schedule_running_workout` 返回里注明「该 id 需等待索引生效后才能用于撤排」并给出建议等待/重试方式；排查创建响应 id、byPeriod id、item id 三者关系，统一以创建响应 id 为准并在文档中声明。
 - **验收**：create → （等待约定时间后）delete 全链路可重复成功；等待期内删除返回可操作的提示而非裸 404。
 
-## F-05【P2】`get_scheduled_workouts_by_period` 的 `workoutScheduleId` 跨查询漂移
+## F-05【P2】`get_scheduled_workouts_by_period` 的 `workoutScheduleId` 跨查询漂移 —— ✅ 已修复（v0.1.14）
+
+> **修复证据（2026-12-14 实测）**：`garmin_scheduled_workouts --start 2026-12-14 --days 3` 连查两次（间隔 2s），三条条目的 `schedule_id` 完全一致且等于创建响应 id：
+> `12.14 → 1871918716`、`12.15 → 1871920712`、`12.16 → 1871921071`。12.14 期间观察到的"每次查询 +3 漂移"（26197320699 → 26197320702 → …）在 0.1.14 下不再复现。
 
 - **模块**：底层 `garminconnect.api.workouts.get_scheduled_workouts_by_period`（Garmin 索引）
 - **现象**：同一条目两次查询的 `workoutScheduleId` 不同。例如 12.15 旧 E7：第一次查 26197320702，稍后查为 26197320705（12.13、12.16 旧课同步 +3）。用第一次查到的 id 去 PUT/DELETE 全部失败（NOTFOUND）。
@@ -108,6 +123,21 @@
 
 ## 优先级建议
 
-1. 先修 F-01 + F-02（读侧 id 与全量返回）——它们是所有排课改动验收的前提；
-2. 再修 F-03 + F-04（排课冲突与删除时序），并把 F-05 的约束写进文档；
+1. ~~先修 F-01 + F-02（读侧 id 与全量返回）——它们是所有排课改动验收的前提~~ → **已于 v0.1.14 完成**；
+2. ~~再修 F-03 + F-04（排课冲突与删除时序），并把 F-05 的约束写进文档~~ → **F-04/F-05 已于 v0.1.14 完成；F-03（占日静默并行）仍待处理**；
 3. F-06 ~ F-10 为体验项，可随迭代收敛。
+
+## 状态总览（2026-12-14）
+
+| 编号 | 问题 | 状态 |
+|---|---|---|
+| F-01 | `schedule_id` 不能用于删除 | ✅ 已修复 (v0.1.14) |
+| F-02 | 同日多堂只返回第一堂 | ✅ 已修复 (v0.1.14) |
+| F-03 | 占日排课静默并行 | ⬜ 待处理 |
+| F-04 | 新建条目立即删除 404 / 三套 id | ✅ 已修复 (v0.1.14) |
+| F-05 | byPeriod id 跨查询漂移 | ✅ 已修复 (v0.1.14) |
+| F-06 | 数字字符串 id 被拒 | ⬜ 待处理 |
+| F-07 | gear 字段名无文档 | ⬜ 待处理 |
+| F-08 | activity_detail 不透传鞋字段 | ⬜ 待处理 |
+| F-09 | 健康类工具粒度碎 | ⬜ 待处理 |
+| F-10 | 错误信息不可操作 | ⬜ 待处理 |
