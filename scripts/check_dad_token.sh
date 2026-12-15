@@ -43,7 +43,12 @@ notify() {
   # 堆十几条——这正是用户投诉的「持续骚扰」。
   # 状态在恢复正常时由 reset_notify_state 清除，之后再出问题才会重新推送。
   key_id=$(printf '%s' "$title" | md5sum | cut -c1-8)
-  stamp="/tmp/garmin_dad_guard_edge_$key_id"
+  # 状态目录是 root 私有的 0700：/tmp 下可预测的 stamp 文件可以被其他本地
+  # 用户预建，从而永久抑制告警。
+  state_dir=/root/.garmin-dad-guard
+  mkdir -p "$state_dir" 2>/dev/null || true
+  chmod 700 "$state_dir" 2>/dev/null || true
+  stamp="$state_dir/edge_$key_id"
   [ -f "$stamp" ] && return 0
   date +%s >"$stamp" 2>/dev/null || true
   python3 - "$BARK_KEY_FILE" "$title" "$body" <<'PY' 2>/dev/null || true
@@ -61,7 +66,7 @@ PY
 
 # 一切正常时调用：清掉「已在告警」的边沿状态。不推「已恢复」——用户要的是少消息。
 reset_notify_state() {
-  rm -f /tmp/garmin_dad_guard_edge_* 2>/dev/null || true
+  rm -f /root/.garmin-dad-guard/edge_* 2>/dev/null || true
 }
 
 if [ ! -s "$TOKEN" ]; then
