@@ -179,3 +179,20 @@ class TestSummarizeActivity:
         assert result["distance_km"] is None
         assert result["duration_min"] is None
         assert result["calories"] is None
+
+
+class TestMissingEndpoint:
+    def test_a_chained_404_counts_as_missing(self) -> None:
+        from garmin_mcp_lite.tools._common import missing_endpoint
+
+        response = type("R", (), {"status_code": 404})()
+        cause = type("E", (Exception,), {"response": response})("not found")
+        exc = Exception("wrapped")
+        exc.__cause__ = cause
+
+        assert missing_endpoint(exc) is True
+
+    def test_a_real_failure_is_not_missing(self) -> None:
+        from garmin_mcp_lite.tools._common import missing_endpoint
+
+        assert missing_endpoint(Exception("429")) is False
