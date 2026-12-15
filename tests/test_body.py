@@ -56,6 +56,44 @@ class TestMassNormalisation:
         assert body_mod._to_kg(None) is None
         assert body_mod._to_kg("69.8") is None
 
+    def test_float32_noise_is_rounded_to_the_decimals_it_stands_for(self, mock_get_client: MagicMock) -> None:
+        # The API answers in float32: 16.2 comes back as 16.199999809265137.
+        mock_get_client.get_body_composition.side_effect = None
+        mock_get_client.get_body_composition.return_value = {
+            "dateWeightList": [
+                {"calendarDate": "2026-01-01", "bodyFat": 16.199999809265137, "bmi": 21.899999618530273}
+            ],
+        }
+
+        record = get_body_composition()["records"][0]
+
+        assert record["body_fat_pct"] == 16.2
+        assert record["bmi"] == 21.9
+
+    def test_whole_number_metrics_stay_whole(self, mock_get_client: MagicMock) -> None:
+        # "metabolic age 43.0" reads like a bug; the measurement is an integer.
+        mock_get_client.get_body_composition.side_effect = None
+        mock_get_client.get_body_composition.return_value = {
+            "dateWeightList": [{"calendarDate": "2026-01-01", "metabolicAge": 43.0}],
+        }
+
+        record = get_body_composition()["records"][0]
+
+        assert record["metabolic_age"] == 43
+        assert isinstance(record["metabolic_age"], int)
+
+    def test_basal_met_is_read_back_when_garmin_kept_it(self, mock_get_client: MagicMock) -> None:
+        # The write path accepts it, so reading it back is the only way to tell
+        # whether Garmin actually kept the value.
+        mock_get_client.get_body_composition.side_effect = None
+        mock_get_client.get_body_composition.return_value = {
+            "dateWeightList": [{"calendarDate": "2026-01-01", "basalMet": 1670.0}],
+        }
+
+        record = get_body_composition()["records"][0]
+
+        assert record["basal_met"] == 1670
+
 
 class TestGetBodyComposition:
     def test_records_are_newest_first(self, mock_get_client: MagicMock) -> None:

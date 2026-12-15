@@ -237,7 +237,7 @@ def _delete_row(client: Any, day: str, row: dict[str, Any]) -> bool:
     return True
 
 
-def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
+def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
     """Copy recent weigh-ins from the Xiaomi scale into Garmin Connect.
 
     Use this instead of `garmin_add_body_composition` when the measurement came
@@ -283,7 +283,7 @@ def sync_weight(days: int = 7, dry_run: bool = False) -> dict:
     write happens.
 
     Args:
-        days: How far back to look, in days. Defaults to 7, capped at 90.
+        days: How far back to look, in days. Defaults to 30, capped at 90.
         dry_run: Report what would be written without writing anything.
     """
     window = max(1, min(int(days), _MAX_DAYS))
