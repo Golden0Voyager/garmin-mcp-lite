@@ -53,6 +53,10 @@ def _build_target(
     """Build Garmin targetType and target values (pace.zone, heart.rate.zone, or no.target)."""
     speed_fast = _pace_to_speed(pace_min)
     speed_slow = _pace_to_speed(pace_max)
+    if (speed_fast is None) != (speed_slow is None):
+        # A one-sided pace would otherwise degrade to no.target, which writes a
+        # workout that does not do what was asked.
+        raise ValueError("Pace targets need both pace_min and pace_max (or neither).")
     if speed_fast is not None and speed_slow is not None:
         return (
             {"workoutTargetTypeId": 6, "workoutTargetTypeKey": "pace.zone", "displayOrder": 6},
@@ -214,7 +218,19 @@ def _publish_workout(
 
     conflicts = _conflicts_on(client, day, skip_workout_id=workout_id)
 
-    sched_resp = client.schedule_workout(workout_id, day)
+    try:
+        sched_resp = client.schedule_workout(workout_id, day)
+    except Exception as exc:
+        # The template is already uploaded. Hand its id back so the caller can
+        # retry the scheduling instead of uploading a second copy.
+        return {
+            "error": f"Workout uploaded but scheduling failed: {exc}",
+            "uploaded": True,
+            "workout_id": workout_id,
+            "name": name,
+            "date": day,
+            "conflicts": conflicts,
+        }
     sched_id = sched_resp.get("workoutScheduleId") if isinstance(sched_resp, dict) else None
 
     return {
@@ -299,6 +315,16 @@ def schedule_running_workout(
         return {"error": "Workout name must not be blank"}
     if not date or not _event_day(date):
         return {"error": "Invalid date format, expected YYYY-MM-DD"}
+
+    # A one-sided pace would silently degrade to no.target, i.e. a workout that
+    # does not do what was asked. Refuse before anything is built or uploaded.
+    pace_pairs = [
+        (pace_min, pace_max),
+        (warmup_pace_min, warmup_pace_max),
+        (cooldown_pace_min, cooldown_pace_max),
+    ] + [(item.get("pace_min"), item.get("pace_max")) for item in intervals or [] if isinstance(item, dict)]
+    if any((low is None) != (high is None) for low, high in pace_pairs):
+        return {"error": "Pace targets need both pace_min and pace_max (or neither)."}
 
     steps: list[dict[str, Any]] = []
     order = 1
@@ -608,6 +634,24 @@ def schedule_cycling_workout(
                 target_watts_min = round(ftp_val * (float(target_ftp_pct_min) / 100.0), 1)
             if target_ftp_pct_max is not None and target_watts_max is None:
                 target_watts_max = round(ftp_val * (float(target_ftp_pct_max) / 100.0), 1)
+        else:
+            # Only an unresolvable percentage is an error: a caller who already
+            # gave explicit watts for every percentage asked for needs no FTP.
+            unresolved = (target_ftp_pct_min is not None and target_watts_min is None) or (
+                target_ftp_pct_max is not None and target_watts_max is None
+            )
+            unresolved = unresolved or any(
+                isinstance(item, dict)
+                and (
+                    (item.get("ftp_pct_min") is not None and item.get("watts_min") is None)
+                    or (item.get("ftp_pct_max") is not None and item.get("watts_max") is None)
+                )
+                for item in intervals or []
+            )
+            if unresolved:
+                return {
+                    "error": "An FTP-percentage target needs your FTP, and Garmin did not return one. Set FTP on Garmin Connect, or pass target_watts_min/max."
+                }
 
     steps: list[dict[str, Any]] = []
     order = 1
