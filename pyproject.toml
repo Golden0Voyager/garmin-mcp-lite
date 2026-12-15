@@ -1,6 +1,6 @@
 [project]
 name = "garmin-mcp-lite"
-version = "0.1.15"
+version = "0.1.16"
 description = "Token-frugal Garmin Connect MCP: 36 dense tools, a read-only mode, account-clock dates."
 readme = "README.md"
 license = { file = "LICENSE" }
