@@ -668,7 +668,7 @@ class TestReplacingBridgedRows:
         # this path exists to prevent.
         fetch, _read, write, client = bridge_mocks
         fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
-        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", pk=None))
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9, pk=None))
 
         result = weight_sync.sync_weight()
 
@@ -676,16 +676,32 @@ class TestReplacingBridgedRows:
         write.assert_not_called()
         assert "no id" in result["skipped"][0]["reason"]
 
-    def test_a_failed_delete_does_not_write_on_top(self, bridge_mocks) -> None:
+    def test_a_failed_delete_after_a_write_is_reported_and_keeps_the_data(self, bridge_mocks) -> None:
+        # The write comes first on purpose: if the delete refuses, the
+        # composition is already on Garmin, so nothing is lost.
         fetch, _read, write, client = bridge_mocks
         fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
-        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18"))
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
         client.delete_weigh_in.side_effect = RuntimeError("gone")
 
         result = weight_sync.sync_weight()
 
-        write.assert_not_called()
-        assert result["failed"][0]["date"] == "2026-10-18"
+        write.assert_called_once()
+        assert result["written"][0]["weight_kg"] == 71.9
+        assert result["deleted"] == []
+        assert result["failed"][0]["pk"] == 42
+        assert "RuntimeError" in result["failed"][0]["error"]
+
+    def test_a_failed_write_keeps_the_bridged_row(self, bridge_mocks) -> None:
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
+        write.return_value = {"error": "upload refused", "written": False}
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        assert result["deleted"] == []
 
     def test_a_bare_scale_record_does_not_delete_the_bridge(self, bridge_mocks) -> None:
         # Nothing better to write: deleting the bridge would lose the only data.
@@ -702,19 +718,89 @@ class TestReplacingBridgedRows:
     def test_a_dry_run_reports_the_replacement_without_touching_garmin(self, bridge_mocks) -> None:
         fetch, _read, write, client = bridge_mocks
         fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
-        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18"))
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9))
 
         result = weight_sync.sync_weight(dry_run=True)
 
         client.delete_weigh_in.assert_not_called()
         write.assert_not_called()
-        assert result["would_delete"] == [{"date": "2026-10-18", "weight_kg": 71.2, "source": "MFP"}]
+        assert result["would_delete"] == [{"date": "2026-10-18", "weight_kg": 71.9, "source": "MFP"}]
         assert result["written"][0]["would_write"] is True
 
 
 def _existing_row(clock: float | None, *, source: str = "INDEX_SCALE", has_composition: bool = True) -> dict:
     """One row of the get_weigh_ins view, as _window_rows normalises it."""
     return {"clock": clock, "has_composition": has_composition, "source": source, "pk": 1, "weight_kg": 71.0}
+
+
+class TestReplacementSafety:
+    """The replacement is the only path that deletes, so its edges matter."""
+
+    def test_a_row_without_a_source_is_not_deleted(self, bridge_mocks) -> None:
+        # A missing sourceType cannot prove the row is a bridge copy.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        row = _garmin_row("2026-10-18", weight_kg=71.9)
+        del row["sourceType"]
+        client.get_weigh_ins.return_value = _weigh_ins(row)
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_a_bridged_row_at_a_different_weight_is_not_deleted(self, bridge_mocks) -> None:
+        # Same day, another weighing: not redundant, so not ours to delete.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=65.0))
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_a_manual_row_at_the_same_moment_wins_over_a_bridge_row(self, bridge_mocks) -> None:
+        # _match could return the bridge row first; the hand-typed check must
+        # look at every row at this moment, not just the matched one.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-18", pk=41),
+            _garmin_row("2026-10-18", source="USER_SETTING", pk=42),
+        )
+
+        result = weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_not_called()
+        assert "hand-typed" in result["skipped"][0]["reason"]
+
+    def test_a_typed_row_at_another_hour_does_not_block_the_scale(self, bridge_mocks) -> None:
+        # Matching is by moment: a typed evening weight is a different
+        # measurement from the scale's morning one, so both stay.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(
+            _garmin_row("2026-10-18", time="21:00:00", source="USER_SETTING", weight_kg=72.0)
+        )
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_not_called()
+        write.assert_called_once()
+
+    def test_a_derived_bmi_does_not_make_a_row_look_complete(self, bridge_mocks) -> None:
+        # Garmin derives BMI from height for any weigh-in, so it says nothing
+        # about whether the row carries the scale's composition.
+        fetch, _read, write, client = bridge_mocks
+        fetch.return_value = [_record("2026-10-18", 71.9, body_fat_pct=16.3)]
+        client.get_weigh_ins.return_value = _weigh_ins(_garmin_row("2026-10-18", weight_kg=71.9, bmi=22.1))
+
+        weight_sync.sync_weight()
+
+        client.delete_weigh_in.assert_called_once_with("42", "2026-10-18")
+        write.assert_called_once()
 
 
 class TestTravellingWithoutTheScale:
