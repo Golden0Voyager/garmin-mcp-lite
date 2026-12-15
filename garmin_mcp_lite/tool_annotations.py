@@ -57,7 +57,6 @@ ADDITIVE: frozenset[str] = frozenset(
         "garmin_schedule_cycling_workout",
         "garmin_schedule_running_workout",
         "garmin_sync_healthkit",
-        "garmin_sync_weight",
     }
 )
 
@@ -68,6 +67,8 @@ DESTRUCTIVE: frozenset[str] = frozenset(
         "garmin_delete_event",
         "garmin_delete_workout",
         "garmin_update_activity",
+        # It may delete a bridged bare weight after writing the scale's record.
+        "garmin_sync_weight",
     }
 )
 
