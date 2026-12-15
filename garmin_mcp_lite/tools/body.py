@@ -38,7 +38,7 @@ def _to_kg(value: Any) -> float | None:
     return round(float(value), 2)
 
 
-def _percent(value: Any) -> float | int | None:
+def _rounded_metric(value: Any) -> float | int | None:
     """Round a Garmin metric back to the two decimals it actually stands for.
 
     The API answers in float32, so a body fat of 16.2 arrives as 16.199999809265137
@@ -79,7 +79,7 @@ def _record(row: dict) -> dict[str, Any]:
         # tell whether Garmin kept it - it silently drops some of these fields.
         ("basalMet", "basal_met"),
     ):
-        value = _percent(row.get(source))
+        value = _rounded_metric(row.get(source))
         if value is not None:
             record[target] = value
 
@@ -96,9 +96,9 @@ def _average(payload: dict) -> dict[str, Any]:
     if weight is not None:
         average["weight_kg"] = weight
     for source, target in (("bmi", "bmi"), ("bodyFat", "body_fat_pct"), ("bodyWater", "body_water_pct")):
-        value = raw.get(source)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            average[target] = round(float(value), 2)
+        value = _rounded_metric(raw.get(source))
+        if value is not None:
+            average[target] = value
     return average
 
 
