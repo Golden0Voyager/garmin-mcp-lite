@@ -608,6 +608,28 @@ class TestZoneCalibration:
         assert body_mod._sendable("2026-11-01T08:00:00", None) == "2026-11-01T08:00:00"
         assert body_mod._sendable("2026-11-01T08:00:00", 0.0) == "2026-11-01T08:00:00"
 
+    def test_a_dst_zone_is_applied_per_day_not_as_one_fixed_offset(self, mock_get_client: MagicMock) -> None:
+        # An offset calibrated over a 90-day window is wrong across a DST change:
+        # New York is -04:00 in July and -05:00 in January. The account's IANA
+        # zone answers both correctly.
+        mock_get_client.get_user_timezone.return_value = "America/New_York"
+
+        summer = body_mod._sendable("2026-07-01T08:00:00", None, body_mod._account_zone(mock_get_client))
+        winter = body_mod._sendable("2026-01-01T08:00:00", None, body_mod._account_zone(mock_get_client))
+
+        assert summer.endswith("-04:00")
+        assert winter.endswith("-05:00")
+
+    def test_an_unnameable_zone_falls_back_to_the_calibrated_offset(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_user_timezone.side_effect = RuntimeError("no profile")
+
+        assert body_mod._account_zone(mock_get_client) is None
+
+    def test_an_unknown_zone_name_falls_back_too(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_user_timezone.return_value = "Not/AZone"
+
+        assert body_mod._account_zone(mock_get_client) is None
+
     def test_the_library_is_given_the_account_zone_not_the_machines(self) -> None:
         # garminconnect 0.3.20 attaches the *account's* zone to a naive datetime
         # (`_localize`), so pre-translating into the machine's zone shifted the

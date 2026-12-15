@@ -51,7 +51,7 @@ def mocks():
     with (
         patch.object(healthkit, "get_body_composition") as read,
         patch.object(healthkit, "_write_composition") as write,
-        patch.object(healthkit, "get_client"),
+        patch.object(healthkit, "get_client") as get_client,
         patch.object(healthkit, "_account_offset") as offset,
         patch.object(healthkit, "_window_clocks") as clocks,
         patch.object(healthkit.time, "sleep"),
@@ -60,6 +60,11 @@ def mocks():
         write.return_value = {"written": True, "verified": True}
         offset.return_value = None
         clocks.return_value = {}
+        # The window is cut on the account's clock. A bare MagicMock.today() would
+        # return another mock, so the fixture gives it a real date; tests that
+        # care about account-vs-machine override it.
+        get_client.return_value.today.return_value = datetime.now(UTC).date()
+        get_client.return_value.now.return_value = datetime.now(UTC)
         yield read, write
 
 
@@ -375,3 +380,63 @@ class TestGarminFailure:
 
         assert write.call_count == 1  # the second weighing is never attempted
         assert "rate-limited the run after 0 writes" in result["stopped_early"]
+
+
+class TestDuplicateTimestamps:
+    def test_the_richer_of_two_rows_at_the_same_moment_wins(self, bridge_file: Path, mocks) -> None:
+        # A Shortcut that appends weight first and composition second used to
+        # lose the composition for good.
+        _read, write = mocks
+        day = _day(2)
+        bridge_file.write_text(
+            _line(day) + "\n" + _line(day, body_fat_pct=16.3, muscle_mass_kg=56.8) + "\n",
+            encoding="utf-8",
+        )
+
+        healthkit.sync_healthkit()
+
+        assert write.call_count == 1
+        assert write.call_args.kwargs["body_fat"] == 16.3
+
+    def test_a_date_that_disagrees_with_the_timestamp_is_derived_from_it(self, bridge_file: Path, mocks) -> None:
+        # Matching and writing must use the same day, or a re-run never matches.
+        read, write = mocks
+        day = _day(2)
+        bridge_file.write_text(
+            json.dumps({"timestamp": f"{day}T09:00:00", "date": "2020-01-01", "weight_kg": 72.2}) + "\n",
+            encoding="utf-8",
+        )
+        with patch.object(healthkit, "_window_clocks", return_value={day: [_wall(day)]}):
+            result = healthkit.sync_healthkit()
+
+        assert [item["reason"] for item in result["skipped"]] == ["already on Garmin"]
+        write.assert_not_called()
+
+
+class TestCutoff:
+    def test_the_window_is_cut_on_the_accounts_day_not_the_machines(self, bridge_file: Path, mocks) -> None:
+        # The machine's clock must not decide which days are inside the window.
+        _read, write = mocks
+        with patch.object(healthkit, "get_client") as client:
+            client.return_value.today.return_value = datetime(2026, 10, 30, tzinfo=UTC).date()
+            bridge_file.write_text(_line("2026-10-01") + "\n", encoding="utf-8")
+
+            result = healthkit.sync_healthkit()
+
+        assert result["window_days"] == 30
+        # 2026-10-01 is inside the account's 30-day window (since 2026-09-30).
+        assert result["bridge"]["measurements"] == 1
+
+
+class TestDegradation:
+    def test_a_real_garmin_failure_is_not_mistaken_for_an_old_library(self, bridge_file: Path, mocks) -> None:
+        # 401/429/network are not "this garminconnect has no get_weigh_ins":
+        # pretending so skips every weighing instead of reporting the failure.
+        _read, write = mocks
+        bridge_file.write_text(_line(_day(3)), encoding="utf-8")
+
+        with patch.object(healthkit, "_window_clocks", side_effect=RuntimeError("429")):
+            result = healthkit.sync_healthkit()
+
+        assert "error" in result
+        write.assert_not_called()

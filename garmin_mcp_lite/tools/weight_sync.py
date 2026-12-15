@@ -368,10 +368,9 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
 
     try:
         days_rows = _window_rows(client, account_days_ago(client, window), account_today(client))
-    except Exception:
-        # Older garminconnect has no get_weigh_ins. Fall back to the day summary,
-        # which cannot tell one weighing from another, so an occupied day counts as
-        # taken rather than risking a duplicate on top of an untimed row.
+    except AttributeError:
+        # Only "this garminconnect has no get_weigh_ins" may degrade. A 401, a 429
+        # or a network error is a real failure, not an old library.
         days_rows = {
             str(record.get("date")): [
                 {"clock": None, "has_composition": True, "source": "", "pk": None, "weight_kg": None}
@@ -379,6 +378,8 @@ def sync_weight(days: int = 30, dry_run: bool = False) -> dict:
             for record in existing.get("records", [])
             if record.get("date")
         }
+    except Exception as exc:
+        return {"error": f"Could not read Garmin weigh-ins: {exc}", "written": []}
 
     written: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []

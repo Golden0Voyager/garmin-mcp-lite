@@ -207,6 +207,19 @@ class TestDeduplication:
         write.assert_not_called()
 
 
+    def test_a_real_garmin_failure_is_not_mistaken_for_an_old_library(self, mocks) -> None:
+        # A 401, a 429 or a network error is not "no get_weigh_ins": degrading
+        # would silently skip every weighing instead of reporting the failure.
+        fetch, _read, write = mocks
+        fetch.return_value = [_record("2026-10-20")]
+
+        with patch.object(weight_sync, "_window_rows", side_effect=RuntimeError("429")):
+            result = weight_sync.sync_weight()
+
+        assert "error" in result
+        write.assert_not_called()
+
+
 class TestWriting:
     def test_forwards_every_measured_field(self, mocks) -> None:
         fetch, _read, write = mocks

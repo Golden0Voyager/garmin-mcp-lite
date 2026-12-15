@@ -1,6 +1,7 @@
 import time
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import account_days_ago, account_now, account_today, as_dict, as_list
@@ -279,7 +280,26 @@ def _account_offset(client: Any, start: str, end: str) -> float | None:
     return sorted(offsets)[len(offsets) // 2] if offsets else None
 
 
-def _sendable(timestamp: str, offset_s: float | None) -> str:
+def _account_zone(client: Any) -> tzinfo | None:
+    """The account's IANA zone, when the client can name it.
+
+    Preferred over a calibrated offset because it is DST-aware: a fixed offset
+    measured over a 90-day window is wrong for the days on the other side of a
+    clock change.
+    """
+    try:
+        name = client.get_user_timezone()
+    except Exception:
+        return None
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except Exception:  # unknown zone, or no tzdata on this host
+        return None
+
+
+def _sendable(timestamp: str, offset_s: float | None, zone: tzinfo | None = None) -> str:
     """The timestamp, expressed in the account's zone.
 
     garminconnect 0.3.20 attaches the account's zone to a naive datetime
@@ -289,6 +309,8 @@ def _sendable(timestamp: str, offset_s: float | None) -> str:
     semantics that shifted a weighing by the difference between the two zones.
     Sending an aware string keeps that call from touching it at all.
     """
+    if zone is not None:
+        return datetime.fromisoformat(timestamp).replace(tzinfo=zone).isoformat()
     if not offset_s:
         return timestamp
     wall = datetime.fromisoformat(timestamp)
@@ -483,7 +505,7 @@ def _write_composition(
     try:
         raw = _upload(
             client,
-            timestamp=_sendable(timestamp, offset_s),
+            timestamp=_sendable(timestamp, offset_s, _account_zone(client)),
             weight=_fit_scaled(value),
             percent_fat=_fit_optional(body_fat),
             percent_hydration=_fit_optional(body_water),
