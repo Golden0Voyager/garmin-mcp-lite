@@ -8,7 +8,7 @@
 > 3. **大部分只读**：27 个工具只读，9 个会写入。写入分四类：体重（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）、课表（`garmin_schedule_running_workout`、`garmin_schedule_cycling_workout`、`garmin_delete_workout`）、赛事日历（`garmin_add_event`、`garmin_delete_event`）、活动元数据（`garmin_update_activity`）。调用前先和用户确认，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。每个工具还带 MCP 注解，客户端不必解析这份清单就能读到 `readOnlyHint` / `destructiveHint`。
 > 4. **禁止索要密码**：绝对不要向用户索要他们的 Garmin 密码。身份验证已在外部通过本地 Token 安全完成。
 > 5. **区间解读**：`garmin_activity_detail` 返回的心率区间只有秒数、没有边界。判断强度前先调用 `garmin_zones` 拿到各区间 bpm 范围。
-> 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需，小米可选）是否有效，并给出失效时要跑的确切命令。它同时报告 `timezone` —— 带日期的工具据以切日的时区，以及读自哪里（`source`）；`source == "machine-local"` 表示 Garmin 没报出资料时区，日期可能差一天，别怪数据。排查认证问题前、或发现日期不对时先调它。
+> 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需、小米可选）是否就位，并给出缺失时要跑的确切命令（只读：不联网验证小米 token，过期与否由下一次同步发现）。它同时报告 `timezone` —— 带日期的工具据以切日的时区，以及读自哪里（`source`）；`source == "machine-local"` 表示 Garmin 没报出资料时区，日期可能差一天，别怪数据。排查认证问题前、或发现日期不对时先调它。
 <!-- AI CONTEXT END -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -281,7 +281,7 @@ garmin-mcp-lite-xiaomi-login        # 只此一次：登录并报告云端有什
 - **每次称重都是一条独立记录，带称重时刻。** 早晨空腹和睡前各算一次，称十次就是十条 —— 与 Garmin Index 秤的行为一致。唯一会被折叠的是秤的双上传：先一条纯体重行，几秒后再来一条完整体成分行，那是一次测量发了两遍。
 - **重复执行不会写重复。** Garmin 已持有的那次称重（同一时刻，三分钟内）会跳过，所以误触、重试都无害。匹配按时刻而不是按天，这正是「同一天第二次称重能写进去、第一次仍被认出来」的原因。
 - **不合理的体重会被拒绝写入。** Garmin 的记录永不删除，所以写入前会先校验：窗口内已有 ≥3 条 Garmin 体重时，偏离中位数 ±40% 以上的直接跳过（斤恰好是千克的 2 倍，正中这条规则）；没有 Garmin 历史时，30–250 kg 之外的一律跳过。被拒的天会连同原因列出 —— 确属真实数据的话，用 `garmin_add_body_composition` 手动写入即可。
-- **在小米侧删除记录不会同步删除 Garmin 的。** 本工具没有删除通道，多余记录请去 Garmin Connect App 手动删除。
+- **在小米侧删除记录不会同步删除 Garmin 的。** 除了一种收窄的情况（替换同一次称重的桥接副本），本工具没有删除通道，多余记录请去 Garmin Connect App 手动删除。
 - **写入之间有 0.5 秒间隔，撞上 429 会等。** 首次补 90 天约 90 次上传，间隔让这波请求低于 Garmin 的限流线；真被拒了也会重试 —— 三次尝试、间隔翻倍、优先遵从 Garmin 自己的 `Retry-After`（封顶 30 秒）。连续被拒时整轮以 `stopped_early` 停下，而不是继续猛打；这之所以安全，是因为已经写进去的天下次会跳过。
 - **账号时区从已有数据读出来，不需要配置。** garminconnect 把时间戳当成**机器**本地时间写进 FIT 文件，而 Garmin 按**账号**时区渲染，所以在国外用笔记本跑同步会把每条称重都记错几个小时 —— 然后下次认不出来。现在时区由已存行的 `date` 减 `timestampGMT` 推出来，报告里的 `garmin.account_offset_hours` 说明有没有校准成功（`null` = 窗口内没有可用的行，时间戳原样发出）。
 

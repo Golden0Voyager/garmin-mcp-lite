@@ -905,3 +905,17 @@ class TestTravellingWithoutTheScale:
         client.delete_weigh_in.assert_not_called()
         assert result["written"][0]["weight_kg"] == 71.7
         assert result["deleted"] == []
+
+
+class TestFailedImport:
+    def test_a_refused_import_is_not_counted_as_written(self, mocks) -> None:
+        # body returns written=false with no error for a FAILED/PROCESSING
+        # import status; the sync must not report it as written.
+        fetch, _read, write = mocks
+        fetch.return_value = [_record("2026-10-20")]
+        write.return_value = {"written": False, "garmin_status": "FAILED"}
+
+        result = weight_sync.sync_weight()
+
+        assert result["written"] == []
+        assert result["failed"][0]["date"] == "2026-10-20"

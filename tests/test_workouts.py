@@ -542,3 +542,36 @@ class TestTargetBackstop:
         # Direct call, so the guard is covered even when a caller validates first.
         with pytest.raises(ValueError, match="pace_min and pace_max"):
             _build_target(pace_min="5:30")
+
+
+class TestRetryWithExistingTemplate:
+    def test_an_existing_template_is_scheduled_without_uploading_again(self, mock_get_client: MagicMock) -> None:
+        # PR54 returned the id but nothing accepted it, so a retry uploaded a
+        # second template and orphaned the first.
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 9001}
+
+        res = schedule_running_workout(name="Run", date="2026-11-10", workout_id=1003)
+
+        mock_get_client.upload_workout.assert_not_called()
+        mock_get_client.schedule_workout.assert_called_once_with(1003, "2026-11-10")
+        assert res["schedule_id"] == 9001
+        assert res["workout_id"] == 1003
+
+    def test_cycling_can_reuse_a_template_too(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 9002}
+
+        res = schedule_cycling_workout(name="Ride", date="2026-11-10", workout_id=3006)
+
+        mock_get_client.upload_workout.assert_not_called()
+        assert res["schedule_id"] == 9002
+
+
+class TestRetryFailure:
+    def test_a_failed_retry_reports_the_template_id(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.schedule_workout.side_effect = RuntimeError("still down")
+
+        res = schedule_running_workout(name="Run", date="2026-11-10", workout_id=1003)
+
+        assert "still down" in res["error"]
+        assert res["workout_id"] == 1003
+        assert res["uploaded"] is True

@@ -380,21 +380,25 @@ class TestAddBodyComposition:
             {"dateWeightList": []},  # pre-write duplicate check
             {"dateWeightList": [{"calendarDate": "2026-10-23", "weight": 70500.0, "sourceType": "INDEX_SCALE"}]},
         ]
-        mock_get_client.get_weigh_ins.return_value = {
-            "dailyWeightSummaries": [
-                {
-                    "summaryDate": "2026-10-23",
-                    "allWeightMetrics": [
-                        {
-                            "calendarDate": "2026-10-23",
-                            "date": int(datetime(2026, 10, 23, 7, 0, tzinfo=UTC).timestamp() * 1000),
-                            "weight": 70500.0,
-                            "sourceType": "INDEX_SCALE",
-                        }
-                    ],
-                }
-            ]
-        }
+        mock_get_client.get_weigh_ins.side_effect = [
+            {"dailyWeightSummaries": []},  # before the write
+            {
+                "dailyWeightSummaries": [
+                    {
+                        "summaryDate": "2026-10-23",
+                        "allWeightMetrics": [
+                            {
+                                "calendarDate": "2026-10-23",
+                                "date": int(datetime(2026, 10, 23, 7, 0, tzinfo=UTC).timestamp() * 1000),
+                                "weight": 70500.0,
+                                "sourceType": "INDEX_SCALE",
+                                "samplePk": 99,
+                            }
+                        ],
+                    }
+                ]
+            },
+        ]
 
         result = add_body_composition(weight=70.5, date="2026-10-23")
 
@@ -789,3 +793,65 @@ def test_a_failed_read_back_does_not_fail_the_write(mock_get_client: MagicMock) 
 
     assert result["written"] is True
     assert result["verified"] is False
+
+
+class TestReadBackIdentity:
+    def test_the_old_bridged_row_does_not_confirm_the_write(self, mock_get_client: MagicMock) -> None:
+        # The row being replaced sits at the same moment with the same weight;
+        # matching on those alone would confirm a write that never happened and
+        # then delete the only data the day has.
+        mock_get_client.add_body_composition.return_value = {}
+        old_row = {
+            "calendarDate": "2026-10-23",
+            "date": int(datetime(2026, 10, 23, 7, 0, tzinfo=UTC).timestamp() * 1000),
+            "weight": 71900.0,
+            "sourceType": "MFP",
+            "samplePk": 42,
+        }
+        mock_get_client.get_weigh_ins.return_value = {
+            "dailyWeightSummaries": [{"summaryDate": "2026-10-23", "allWeightMetrics": [old_row]}]
+        }
+
+        result = add_body_composition(weight=71.9, date="2026-10-23", body_fat=16.3)
+
+        assert result["verified"] is False
+
+    def test_a_new_row_confirms_it(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.add_body_composition.return_value = {}
+        mock_get_client.get_weigh_ins.side_effect = [
+            {"dailyWeightSummaries": []},
+            {
+                "dailyWeightSummaries": [
+                    {
+                        "summaryDate": "2026-10-23",
+                        "allWeightMetrics": [
+                            {
+                                "calendarDate": "2026-10-23",
+                                "date": int(datetime(2026, 10, 23, 7, 0, tzinfo=UTC).timestamp() * 1000),
+                                "weight": 71900.0,
+                                "sourceType": "INDEX_SCALE",
+                                "samplePk": 99,
+                                "bodyFat": 16.3,
+                            }
+                        ],
+                    }
+                ]
+            },
+        ]
+
+        result = add_body_composition(weight=71.9, date="2026-10-23", body_fat=16.3)
+
+        assert result["verified"] is True
+
+
+class TestReadBackEdges:
+    def test_a_new_row_without_a_clock_cannot_confirm(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.add_body_composition.return_value = {}
+        mock_get_client.get_weigh_ins.side_effect = [
+            {"dailyWeightSummaries": []},
+            {"dailyWeightSummaries": [{"summaryDate": "2026-10-23", "allWeightMetrics": [{"weight": 71900.0, "samplePk": 99}]}]},
+        ]
+
+        result = add_body_composition(weight=71.9, date="2026-10-23")
+
+        assert result["verified"] is False

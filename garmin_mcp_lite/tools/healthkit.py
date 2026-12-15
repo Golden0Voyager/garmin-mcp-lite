@@ -299,8 +299,8 @@ def sync_healthkit(days: int = 30, dry_run: bool = False) -> dict:
             metabolic_age=int(record["metabolic_age"]) if record.get("metabolic_age") else None,
             account_offset_s=offset_s,
         )
-        if result.get("error"):
-            failed.append({"date": day, "error": result["error"]})
+        if result.get("error") or result.get("written") is not True:
+            failed.append({"date": day, "error": result.get("error") or result.get("garmin_status") or "not written"})
             if result.get("rate_limited"):
                 # Same reasoning as the Xiaomi sync: hammering a rate limit only
                 # lengthens the block, and stopping is safe because a weighing

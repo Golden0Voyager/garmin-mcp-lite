@@ -275,6 +275,7 @@ def schedule_running_workout(
     cooldown_hr_min: int | None = None,
     cooldown_hr_max: int | None = None,
     cooldown_hr_zone: int | None = None,
+    workout_id: int | None = None,
 ) -> dict[str, Any]:
     """Create a structured running workout and schedule it to Garmin Connect calendar.
 
@@ -311,6 +312,9 @@ def schedule_running_workout(
         cooldown_hr_max: Cooldown upper HR bound in bpm (optional).
         cooldown_hr_zone: Cooldown HR zone 1..5 (optional).
     """
+    if workout_id is not None:
+        # A previous run uploaded the template but failed to schedule it.
+        return _schedule_existing(get_client(), int(workout_id), date[:10], name)
     if not name or not str(name).strip():
         return {"error": "Workout name must not be blank"}
     if not date or not _event_day(date):
@@ -436,6 +440,27 @@ def schedule_running_workout(
         return _publish_workout(client, workout_payload, name, date[:10], len(steps))
     except Exception as e:
         return {"error": f"Failed to schedule workout: {e}"}
+
+
+
+def _schedule_existing(client: Any, workout_id: int, day: str, name: str) -> dict[str, Any]:
+    """Schedule a template that is already on Garmin, without uploading another.
+
+    A failed schedule leaves the template behind; without this path, retrying
+    uploads a second copy and orphans the first.
+    """
+    try:
+        resp = client.schedule_workout(workout_id, day)
+    except Exception as exc:
+        return {"error": f"Failed to schedule workout: {exc}", "workout_id": workout_id, "uploaded": True}
+    return {
+        "ok": True,
+        "workout_id": workout_id,
+        "schedule_id": resp.get("workoutScheduleId") if isinstance(resp, dict) else None,
+        "name": name,
+        "date": day,
+        "reused_template": True,
+    }
 
 
 def delete_workout(
@@ -591,6 +616,7 @@ def schedule_cycling_workout(
     warmup_watts: float | None = None,
     intervals: list[dict[str, Any]] | None = None,
     cooldown_min: float | None = None,
+    workout_id: int | None = None,
 ) -> dict[str, Any]:
     """Create a structured cycling workout with power/FTP targets and schedule it to Garmin Connect calendar.
 
@@ -610,6 +636,8 @@ def schedule_cycling_workout(
                    or {'ftp_pct_min': 100, 'ftp_pct_max': 105, ...}.
         cooldown_min: Cooldown duration in minutes (optional).
     """
+    if workout_id is not None:
+        return _schedule_existing(get_client(), int(workout_id), date[:10], name)
     if not name or not str(name).strip():
         return {"error": "Workout name must not be blank"}
     if not date or not _event_day(date):

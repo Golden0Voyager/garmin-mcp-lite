@@ -46,11 +46,16 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           py="$(grep -m1 '^version = ' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')"
           reg="$(python3 -c 'import json;print(json.load(open("server.json"))["version"])')"
+          # The registry reads packages[].version, so the top-level field agreeing
+          # is not enough on its own.
+          pkgs="$(python3 -c 'import json;print(" ".join(p["version"] for p in json.load(open("server.json"))["packages"]))')"
           lock="$(python3 -c 'import tomllib; d=tomllib.load(open("uv.lock","rb")); print(next(p["version"] for p in d["package"] if p["name"] == "garmin-mcp-lite"))')"
-          echo "tag=$tag pyproject=$py server.json=$reg uv.lock=$lock"
+          echo "tag=$tag pyproject=$py server.json=$reg packages=$pkgs uv.lock=$lock"
           test "$tag" = "$py"
           test "$tag" = "$reg"
           test "$tag" = "$lock"
+          test -n "$pkgs"
+          for v in $pkgs; do test "$v" = "$tag"; done
 
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
 

@@ -440,3 +440,15 @@ class TestDegradation:
 
         assert "error" in result
         write.assert_not_called()
+
+
+class TestFailedImport:
+    def test_a_refused_import_is_not_counted_as_written(self, bridge_file: Path, mocks) -> None:
+        _read, write = mocks
+        bridge_file.write_text(_line(_day(3)), encoding="utf-8")
+        write.return_value = {"written": False, "garmin_status": "FAILED"}
+
+        result = healthkit.sync_healthkit()
+
+        assert result["written"] == []
+        assert result["failed"][0]["date"] == _day(3)

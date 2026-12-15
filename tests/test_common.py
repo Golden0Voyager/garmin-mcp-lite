@@ -196,3 +196,20 @@ class TestMissingEndpoint:
         from garmin_mcp_lite.tools._common import missing_endpoint
 
         assert missing_endpoint(Exception("429")) is False
+
+
+class TestMissingEndpointNarrowing:
+    def test_an_attribute_error_deep_in_the_chain_is_not_a_missing_endpoint(self) -> None:
+        # A bug inside the endpoint's own code raises AttributeError too; that
+        # must not turn one failure into a per-day scan.
+        from garmin_mcp_lite.tools._common import missing_endpoint
+
+        exc = RuntimeError("request failed")
+        exc.__cause__ = AttributeError("'dict' object has no attribute 'foo'")
+
+        assert missing_endpoint(exc) is False
+
+    def test_a_directly_missing_method_still_degrades(self) -> None:
+        from garmin_mcp_lite.tools._common import missing_endpoint
+
+        assert missing_endpoint(AttributeError("no get_weigh_ins")) is True
