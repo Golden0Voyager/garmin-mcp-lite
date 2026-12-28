@@ -55,6 +55,10 @@ EXPECTED_TOOLS: dict[str, tuple[str, str]] = {
     "garmin_hrv_status": ("hrv", "get_hrv_status"),
     "garmin_dive_logs": ("dive", "get_dive_logs"),
     "garmin_ledger_read": ("ledger", "read_ledger"),
+    "garmin_jetlag_trips": ("jetlag", "get_jetlag_trips"),
+    "garmin_jetlag_status": ("jetlag", "get_jetlag_status"),
+    "garmin_add_jetlag_trip": ("jetlag", "add_jetlag_trip"),
+    "garmin_delete_jetlag_trip": ("jetlag", "delete_jetlag_trip"),
 }
 
 
