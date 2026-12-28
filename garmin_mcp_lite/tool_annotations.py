@@ -33,6 +33,8 @@ READ_ONLY: frozenset[str] = frozenset(
         "garmin_health",
         "garmin_hr_trend",
         "garmin_hrv_status",
+        "garmin_jetlag_status",
+        "garmin_jetlag_trips",
         "garmin_ledger_read",
         "garmin_performance_trend",
         "garmin_personal_records",
@@ -54,6 +56,7 @@ ADDITIVE: frozenset[str] = frozenset(
     {
         "garmin_add_body_composition",
         "garmin_add_event",
+        "garmin_add_jetlag_trip",
         "garmin_schedule_cycling_workout",
         "garmin_schedule_running_workout",
         "garmin_sync_healthkit",
@@ -65,6 +68,7 @@ ADDITIVE: frozenset[str] = frozenset(
 DESTRUCTIVE: frozenset[str] = frozenset(
     {
         "garmin_delete_event",
+        "garmin_delete_jetlag_trip",
         "garmin_delete_workout",
         "garmin_update_activity",
         # It may delete a bridged bare weight after writing the scale's record.
@@ -79,6 +83,7 @@ DESTRUCTIVE: frozenset[str] = frozenset(
 IDEMPOTENT: frozenset[str] = frozenset(
     {
         "garmin_delete_event",
+        "garmin_delete_jetlag_trip",
         "garmin_delete_workout",
         "garmin_sync_healthkit",
         "garmin_sync_weight",
