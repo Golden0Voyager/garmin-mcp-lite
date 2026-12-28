@@ -444,6 +444,10 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.17
+- New: Jet Lag Adviser tools — `garmin_jetlag_trips` and `garmin_jetlag_status` (read), `garmin_add_jetlag_trip` and `garmin_delete_jetlag_trip` (write). Inputs are validated before calling Garmin (strict dates, local timestamps without a timezone suffix, signed UTC offsets in `-12:00`..`+14:00`), overlapping-date 400s return an actionable hint, and both writes read back `get_jetlag_trips()` to verify the new `tripId` / `flightId`s or the removal.
+- Docs: feedback checklist F-08 marked fixed (`fields=["gear"]`, live-verified on v0.1.16), F-09 marked partially supported (`garmin_health` `days=1..14`).
+
 ### 0.1.16
 - Fix: `garmin_sync_weight` no longer treats a bridged bare weight as proof that
   Garmin already has the day. A bridge (MyFitnessPal and the like) pushes the
