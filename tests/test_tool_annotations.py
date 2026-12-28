@@ -51,9 +51,9 @@ class TestRegistry:
         assert annotations.destructiveHint is True
 
     def test_read_tools_outnumber_the_writes(self) -> None:
-        # The README's "27 read / 9 write" split is only true while this holds.
-        assert len(READ_ONLY) == 27
-        assert len(ADDITIVE) + len(DESTRUCTIVE) == 9
+        # The README's "29 read / 11 write" split is only true while this holds.
+        assert len(READ_ONLY) == 29
+        assert len(ADDITIVE) + len(DESTRUCTIVE) == 11
 
     def test_unknown_name_is_refused(self) -> None:
         # Returning None would hand the client an "unknown risk" profile, which
