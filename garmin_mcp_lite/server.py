@@ -22,6 +22,7 @@ from garmin_mcp_lite.tools import (
     healthkit,
     hr_trend,
     hrv,
+    jetlag,
     ledger,
     race_prediction,
     records,
@@ -90,6 +91,10 @@ _TOOLS: tuple[tuple[str, Callable[..., Any]], ...] = (
     ("garmin_hrv_status", hrv.get_hrv_status),
     ("garmin_dive_logs", dive.get_dive_logs),
     ("garmin_ledger_read", ledger.read_ledger),
+    ("garmin_jetlag_trips", jetlag.get_jetlag_trips),
+    ("garmin_jetlag_status", jetlag.get_jetlag_status),
+    ("garmin_add_jetlag_trip", jetlag.add_jetlag_trip),
+    ("garmin_delete_jetlag_trip", jetlag.delete_jetlag_trip),
 )
 
 #: Offer only the tools that change nothing, for a client that should never be
