@@ -431,6 +431,10 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.17
+- 新增：时差顾问工具 —— `garmin_jetlag_trips` 与 `garmin_jetlag_status`（只读）、`garmin_add_jetlag_trip` 与 `garmin_delete_jetlag_trip`（写入）。调用 Garmin 前先做输入校验（严格日期、不带时区后缀的当地挂钟时间、`-12:00`..`+14:00` 的带符号 UTC 偏移）；日期重叠的 400 会返回可操作提示；两个写工具均回读 `get_jetlag_trips()` 校验新 `tripId` / `flightId` 或删除结果。
+- 文档：反馈清单 F-08 标为已修复（`fields=["gear"]`，v0.1.16 实测），F-09 标为部分支持（`garmin_health` 支持 `days=1..14`）。
+
 ### 0.1.16
 - 修复：`garmin_sync_weight` 不再把桥接的裸体重当作「Garmin 已有这一天」。桥接服务
   （MyFitnessPal 等）把秤的数据去掉全部指标再推上去，导致体成分永远写不进去。在该日
