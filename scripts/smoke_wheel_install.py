@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,33 +94,32 @@ def version_tuple(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
 
 
-def handshake(env_python: Path, attempts: int = 3) -> tuple[str, str, int]:
-    """Drive the installed server over stdio: initialize, initialized, tools/list.
+def _handshake_once(env_python: Path, payload: str) -> tuple[str, str, int, str, int, str]:
+    """Run one handshake, keeping stdin open until tools/list has come back.
 
-    Returns (server_name, server_version, tool_count), where server_version comes
-    from ``serverInfo`` — the version the server reports for *itself*, which must
-    be the package version rather than the version of the ``mcp`` dependency.
-
-    Retries: the server writes its two responses as stdin reaches EOF, so on a
-    cold CI runner the process can be torn down after answering `initialize` but
-    before `tools/list` has been flushed. Retrying makes the check deterministic
-    instead of intermittently reporting zero tools.
+    subprocess.run(input=...) closes stdin right after writing it, and the MCP
+    stdio server may tear down on EOF before the last response is flushed. That
+    showed up in the release verify job as ``tools/list returned 0 tools`` even
+    with retries. Closing stdin only after the id=2 response arrives removes the
+    race instead of hoping a retry wins it.
     """
-    msgs = [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-         "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                    "clientInfo": {"name": "smoke", "version": "1.0"}}},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-    ]
-    payload = "\n".join(json.dumps(m) for m in msgs) + "\n"
-    last = ("", "", 0, "")
-
-    for attempt in range(1, attempts + 1):
-        p = subprocess.run([str(env_python), "-m", "garmin_mcp_lite.server"],
-                           input=payload, capture_output=True, text=True, timeout=TIMEOUT)
-        server_name, server_version, n_tools = "", "", 0
-        for line in (p.stdout or "").splitlines():
+    proc = subprocess.Popen(
+        [str(env_python), "-m", "garmin_mcp_lite.server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    timer = threading.Timer(TIMEOUT, proc.kill)
+    timer.start()
+    server_name, server_version, n_tools = "", "", 0
+    stdout_lines: list[str] = []
+    try:
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        proc.stdin.write(payload)
+        proc.stdin.flush()
+        for line in proc.stdout:
+            stdout_lines.append(line)
             line = line.strip()
             if not line:
                 continue
@@ -135,16 +135,54 @@ def handshake(env_python: Path, attempts: int = 3) -> tuple[str, str, int]:
                     server_version = info.get("version", "")
             elif msg.get("id") == 2 and isinstance(result, dict):
                 n_tools = len(result.get("tools") or [])
-        last = (server_name, server_version, n_tools, p.stderr or "")
+                break
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+        stderr = proc.stderr.read()
+        rc = proc.returncode if proc.returncode is not None else -1
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+    return server_name, server_version, n_tools, stderr, rc, "".join(stdout_lines)
+
+
+def handshake(env_python: Path, attempts: int = 3) -> tuple[str, str, int]:
+    """Drive the installed server over stdio: initialize, initialized, tools/list.
+
+    Returns (server_name, server_version, tool_count), where server_version comes
+    from ``serverInfo`` — the version the server reports for *itself*, which must
+    be the package version rather than the version of the ``mcp`` dependency.
+    """
+    msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                    "clientInfo": {"name": "smoke", "version": "1.0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    payload = "\n".join(json.dumps(m) for m in msgs) + "\n"
+    last = ("", "", 0, "")
+
+    for attempt in range(1, attempts + 1):
+        server_name, server_version, n_tools, stderr, rc, stdout = _handshake_once(
+            env_python, payload
+        )
+        last = (server_name, server_version, n_tools, stderr)
         if server_name and n_tools >= 1:
             if os.environ.get("SMOKE_DEBUG") and attempt > 1:
                 print(f"  [debug] handshake succeeded on attempt {attempt}")
             return server_name, server_version, n_tools
         if os.environ.get("SMOKE_DEBUG"):
-            print(f"  [debug] attempt {attempt}: rc={p.returncode} name={server_name!r} "
+            print(f"  [debug] attempt {attempt}: rc={rc} name={server_name!r} "
                   f"version={server_version!r} tools={n_tools}")
-            print("  [debug] stdout:", repr((p.stdout or "")[:400]))
-            print("  [debug] stderr:", repr((p.stderr or "")[:300]))
+            print("  [debug] stdout:", repr(stdout[:400]))
+            print("  [debug] stderr:", repr(stderr[:300]))
 
     return last[0], last[1], last[2]
 
