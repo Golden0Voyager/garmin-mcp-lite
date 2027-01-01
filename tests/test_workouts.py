@@ -8,6 +8,7 @@ from garmin_mcp_lite.tools.workouts import (
     _build_target,
     _pace_to_speed,
     delete_workout,
+    reschedule_workout,
     schedule_cycling_workout,
     schedule_running_workout,
     update_workout,
@@ -812,3 +813,391 @@ class TestUpdateWorkout:
         assert res["ok"] is True
         assert res["verified"] is False
         assert "warning" in res
+
+
+class TestRunningPowerAndCadenceTargets:
+    def test_watts_pair_sets_power_zone_target(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(
+            name="Power Run", date="2026-11-10", steady_km=8.0,
+            target_watts_min=280, target_watts_max=300,
+        )
+        assert res["ok"] is True
+        step = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"][0]
+        assert step["targetType"]["workoutTargetTypeKey"] == "power.zone"
+        assert step["targetType"]["workoutTargetTypeId"] == 2
+        assert step["targetValueOne"] == 280.0
+        assert step["targetValueTwo"] == 300.0
+
+    def test_single_watts_bound_uses_pm5pct_band_like_cycling(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        for kwargs in ({"target_watts_min": 200.0}, {"target_watts_max": 200.0}):
+            res = schedule_running_workout(name="P", date="2026-11-10", steady_km=5.0, **kwargs)
+            assert res["ok"] is True
+            step = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"][0]
+            assert step["targetType"]["workoutTargetTypeKey"] == "power.zone"
+            assert step["targetValueOne"] == 190.0
+            assert step["targetValueTwo"] == 210.0
+
+    def test_ftp_percentage_resolves_running_threshold_power(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.return_value = {"functionalThresholdPower": 400.0}
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(
+            name="TP", date="2026-11-10", steady_min=30.0,
+            target_ftp_pct_min=85.0, target_ftp_pct_max=95.0,
+        )
+        assert res["ok"] is True
+        mock_get_client.get_power_zones_for_sport.assert_called_once_with("running")
+        step = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"][0]
+        assert step["targetType"]["workoutTargetTypeKey"] == "power.zone"
+        assert step["targetValueOne"] == 340.0
+        assert step["targetValueTwo"] == 380.0
+
+    def test_ftp_percentage_unresolved_aborts_before_upload(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.return_value = {"functionalThresholdPower": None}
+        res = schedule_running_workout(
+            name="TP", date="2026-11-10", steady_min=30.0, target_ftp_pct_min=85.0
+        )
+        assert "threshold power" in res["error"].lower()
+        mock_get_client.upload_workout.assert_not_called()
+
+    def test_ftp_lookup_exception_aborts_before_upload(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.side_effect = RuntimeError("ftp down")
+        res = schedule_running_workout(
+            name="TP", date="2026-11-10", steady_min=30.0, target_ftp_pct_max=90.0
+        )
+        assert "ftp down" in res["error"]
+        mock_get_client.upload_workout.assert_not_called()
+
+    def test_interval_power_and_cadence_keys_override_top_level_targets(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(
+            name="Mix", date="2026-11-10",
+            steady_km=2.0, pace_min="5:00", pace_max="5:30",
+            intervals=[
+                {"distance_km": 0.4, "watts_min": 330, "watts_max": 350},
+                {"distance_km": 0.4, "cadence_min": 175, "cadence_max": 185},
+                {"distance_km": 0.4},
+            ],
+        )
+        assert res["ok"] is True
+        steps = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"]
+        assert steps[0]["targetType"]["workoutTargetTypeKey"] == "power.zone"
+        assert steps[0]["targetValueOne"] == 330.0
+        assert steps[1]["targetType"]["workoutTargetTypeKey"] == "cadence"
+        assert steps[1]["targetType"]["workoutTargetTypeId"] == 3
+        assert steps[1]["targetValueOne"] == 175.0
+        assert steps[1]["targetValueTwo"] == 185.0
+        # Third item has no target keys of its own, so it inherits top-level pace.
+        assert steps[2]["targetType"]["workoutTargetTypeKey"] == "pace.zone"
+
+    def test_one_sided_cadence_is_refused(self, mock_get_client: MagicMock) -> None:
+        res = schedule_running_workout(
+            name="C", date="2026-11-10", steady_km=5.0, cadence_min=175
+        )
+        assert "cadence_min and cadence_max" in res["error"]
+        assert "error" in schedule_running_workout(
+            name="C", date="2026-11-10", steady_km=5.0, cadence_max=185
+        )
+        assert "error" in schedule_running_workout(
+            name="C", date="2026-11-10",
+            intervals=[{"distance_km": 1, "cadence_min": 170}],
+        )
+        mock_get_client.upload_workout.assert_not_called()
+        with pytest.raises(ValueError, match="cadence_min and cadence_max"):
+            _build_target(cadence_min=175)
+
+    def test_ftp_requested_but_nonpositive_is_refused(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.return_value = {"functionalThresholdPower": 0}
+        res = schedule_running_workout(
+            name="TP", date="2026-11-10", steady_min=20, target_ftp_pct_min=80
+        )
+        assert "error" in res
+        mock_get_client.upload_workout.assert_not_called()
+
+
+class TestRepeatGroups:
+    def test_repeat_block_builds_repeat_group_dto(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(
+            name="8x400", date="2026-11-10",
+            warmup_km=2.0,
+            intervals=[
+                "junk",  # non-dict entries are still skipped
+                {
+                    "repeat": 8,
+                    "steps": [
+                        {"distance_km": 0.4, "pace_min": "3:50", "pace_max": "4:00"},
+                        {"duration_min": 1.5, "step_type": "recovery"},
+                    ],
+                },
+            ],
+            cooldown_min=5,
+        )
+        assert res["ok"] is True
+        # Top-level steps: warmup + repeat group + cooldown; steps_count counts top-level entries.
+        assert res["steps_count"] == 3
+        top = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"]
+        assert [s["stepOrder"] for s in top] == [1, 2, 3]
+        group = top[1]
+        assert group["type"] == "RepeatGroupDTO"
+        assert group["stepType"] == {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6}
+        assert group["numberOfIterations"] == 8
+        assert group["endCondition"] == {
+            "conditionTypeId": 7, "conditionTypeKey": "iterations",
+            "displayOrder": 7, "displayable": False,
+        }
+        assert group["endConditionValue"] == 8.0
+        children = group["workoutSteps"]
+        assert len(children) == 2
+        assert [c["stepOrder"] for c in children] == [1, 2]
+        assert children[0]["endConditionValue"] == 400.0
+        assert children[1]["stepType"]["stepTypeKey"] == "recovery"
+
+    def test_invalid_repeat_specs_are_refused_before_upload(self, mock_get_client: MagicMock) -> None:
+        bad = [
+            {"repeat": 0, "steps": [{"distance_km": 0.4}]},
+            {"repeat": -1, "steps": [{"distance_km": 0.4}]},
+            {"repeat": "four", "steps": [{"distance_km": 0.4}]},
+            {"repeat": 2.5, "steps": [{"distance_km": 0.4}]},
+            {"repeat": 3},
+            {"repeat": 3, "steps": []},
+            {"repeat": 3, "steps": ["not-a-dict"]},
+            {"repeat": 3, "steps": [{"repeat": 2, "steps": [{"distance_km": 1}]}]},
+        ]
+        for item in bad:
+            res = schedule_running_workout(name="R", date="2026-11-10", intervals=[item])
+            assert "error" in res, item
+        mock_get_client.upload_workout.assert_not_called()
+
+    def test_repeat_steps_can_inherit_top_level_targets(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(
+            name="P", date="2026-11-10",
+            target_watts_min=280, target_watts_max=300,
+            intervals=[
+                {
+                    "repeat": 4,
+                    "steps": [
+                        {"duration_min": 3, "watts_min": 320, "watts_max": 330},
+                        {"duration_min": 2, "step_type": "recovery"},
+                    ],
+                }
+            ],
+        )
+        assert res["ok"] is True
+        group = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"][0]
+        assert group["workoutSteps"][0]["targetValueOne"] == 320.0
+        # Recovery child has no own target and no pace inherited -> inherits top-level watts.
+        assert group["workoutSteps"][1]["targetType"]["workoutTargetTypeKey"] == "power.zone"
+
+    def test_update_workout_supports_power_and_repeat(self, mock_get_client: MagicMock) -> None:
+        existing = {
+            "workoutId": 777, "workoutName": "Old",
+            "sportType": {"sportTypeKey": "running"},
+            "workoutSegments": [{"workoutSteps": [{"stepOrder": 1}]}],
+        }
+        stored = {
+            **existing,
+            "workoutSegments": [{"workoutSteps": [{"stepOrder": 1, "type": "RepeatGroupDTO"}]}],
+        }
+        mock_get_client.get_workout_by_id.side_effect = [existing, stored]
+        res = update_workout(
+            777,
+            intervals=[
+                {"repeat": 4, "steps": [{"duration_min": 3, "watts_min": 300, "watts_max": 320}, {"duration_min": 2}]}
+            ],
+        )
+        assert res["ok"] is True and res["verified"] is True
+        payload = mock_get_client.update_workout.call_args[0][1]
+        group = payload["workoutSegments"][0]["workoutSteps"][0]
+        assert group["type"] == "RepeatGroupDTO"
+        assert group["workoutSteps"][0]["targetType"]["workoutTargetTypeKey"] == "power.zone"
+
+    def test_update_workout_rejects_unresolved_ftp_or_bad_cadence(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.return_value = {}
+        assert "error" in update_workout(777, steady_min=20, target_ftp_pct_min=90)
+        assert "error" in update_workout(777, steady_km=5, cadence_min=170)
+        mock_get_client.update_workout.assert_not_called()
+
+
+class TestRescheduleWorkout:
+    def _current(self) -> dict:
+        return {
+            "workoutScheduleId": 501,
+            "calendarDate": "2027-03-15",
+            "workout": {"workoutId": 888},
+        }
+
+    def test_invalid_args_do_not_touch_client(self, mock_get_client: MagicMock) -> None:
+        assert "error" in reschedule_workout("abc", "2027-03-20")
+        assert "error" in reschedule_workout(0, "2027-03-20")
+        assert "error" in reschedule_workout(501, "bad-date")
+        mock_get_client.get_scheduled_workout_by_id.assert_not_called()
+
+    def test_unreadable_schedule_returns_hint_without_moving(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.side_effect = RuntimeError("404 no schedule")
+        res = reschedule_workout(501, "2027-03-20")
+        assert "404 no schedule" in res["error"]
+        assert res["schedule_id"] == 501
+        assert "hint" in res
+        mock_get_client.reschedule_workout.assert_not_called()
+
+    def test_moves_to_new_date_and_verifies_old_day_cleared(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [
+            [],  # conflicts check on target day
+            ["junk", {"workoutScheduleId": 501, "workoutId": 888}],  # new day read-back
+            [],  # old day read-back
+        ]
+        res = reschedule_workout('"501"', "2027-03-20")
+        assert res == {
+            "ok": True,
+            "schedule_id": 501,
+            "workout_id": 888,
+            "from_date": "2027-03-15",
+            "date": "2027-03-20",
+            "verified": True,
+            "conflicts": [],
+        }
+        mock_get_client.reschedule_workout.assert_called_once_with(501, "2027-03-20")
+
+    def test_reports_remaining_conflicts_on_target_day(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        other = {
+            "calendarDate": "2027-03-20", "workoutScheduleId": 999, "workoutId": 777,
+            "workout": {"workoutId": 777, "workoutName": "Other Run", "sportType": {"sportTypeKey": "running"}},
+        }
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [
+            [other, {"workoutScheduleId": 501, "workoutId": 888}],
+            [{"workoutScheduleId": 501}, other],
+            [],
+        ]
+        res = reschedule_workout(501, "2027-03-20", replace=False)
+        assert res["ok"] is True and res["verified"] is True
+        assert res["conflicts"] == [
+            {"schedule_id": 999, "workout_id": 777, "name": "Other Run", "sport": "running"}
+        ]
+        mock_get_client.unschedule_workout.assert_not_called()
+
+    def test_replace_unschedules_target_conflicts_except_self(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        other = {
+            "calendarDate": "2027-03-20", "workoutScheduleId": 999, "workoutId": 777,
+            "workout": {"workoutId": 777, "workoutName": "Other Run", "sportType": {"sportTypeKey": "running"}},
+        }
+        self_row = {"calendarDate": "2027-03-20", "workoutScheduleId": 501, "workoutId": 888}
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [
+            [other, self_row],
+            [{"workoutScheduleId": 501}, other],
+            [],
+        ]
+        res = reschedule_workout(501, "2027-03-20", replace=True)
+        assert res["verified"] is True
+        assert [r["schedule_id"] for r in res["replaced"]] == [999]
+        mock_get_client.unschedule_workout.assert_called_once_with(999)
+
+    def test_replace_aborts_if_conflict_has_no_schedule_id(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {"calendarDate": "2027-03-20", "workoutId": 777},
+        ]
+        res = reschedule_workout(501, "2027-03-20", replace=True)
+        assert "error" in res
+        assert res["replaced"] == []
+        mock_get_client.unschedule_workout.assert_not_called()
+        mock_get_client.reschedule_workout.assert_not_called()
+
+    def test_replace_reports_partial_unschedule_failure_before_moving(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        rows = [
+            {"calendarDate": "2027-03-20", "workoutScheduleId": 901, "workoutId": 1},
+            {"calendarDate": "2027-03-20", "workoutScheduleId": 902, "workoutId": 2},
+        ]
+        mock_get_client.get_scheduled_workouts_by_period.return_value = rows
+        mock_get_client.unschedule_workout.side_effect = [None, RuntimeError("unsched fail")]
+        res = reschedule_workout(501, "2027-03-20", replace=True)
+        assert "unsched fail" in res["error"]
+        assert [r["schedule_id"] for r in res["replaced"]] == [901]
+        assert "hint" in res
+        mock_get_client.reschedule_workout.assert_not_called()
+
+    def test_move_api_failure_returns_error_with_context(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        mock_get_client.get_scheduled_workouts_by_period.return_value = []
+        mock_get_client.reschedule_workout.side_effect = RuntimeError("PUT 500")
+        res = reschedule_workout(501, "2027-03-20")
+        assert "PUT 500" in res["error"]
+        assert res["schedule_id"] == 501
+        assert res["date"] == "2027-03-20"
+        assert res["replaced"] == []
+
+    def test_readback_failure_flags_unverified(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [
+            [],  # conflict check
+            RuntimeError("readback down"),
+        ]
+        res = reschedule_workout(501, "2027-03-20")
+        assert res["ok"] is True and res["verified"] is False
+        assert "readback down" in res["warning"]
+
+    def test_still_on_old_day_flags_unverified(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [
+            [],
+            [{"workoutScheduleId": 501}],
+            [{"workoutScheduleId": 501}],
+        ]
+        res = reschedule_workout(501, "2027-03-20")
+        assert res["ok"] is True and res["verified"] is False
+        assert "warning" in res
+
+    def test_same_day_move_is_noop_success(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = self._current()
+        res = reschedule_workout(501, "2027-03-15")
+        assert res["ok"] is True and res["verified"] is True and res["unchanged"] is True
+        mock_get_client.reschedule_workout.assert_not_called()
+
+
+class TestStepPowerBackstops:
+    def test_pct_without_ftp_raises_even_when_called_directly(self) -> None:
+        from garmin_mcp_lite.tools.workouts import _step_power_bounds
+        with pytest.raises(ValueError, match="threshold power"):
+            _step_power_bounds(None, None, 85, 95, None)
+
+    def test_explicit_watts_beat_pct_when_both_given(self) -> None:
+        from garmin_mcp_lite.tools.workouts import _step_power_bounds
+        assert _step_power_bounds(280, 300, 90, 100, 400) == (280, 300)
+
+    def test_interval_and_repeat_child_ftp_pct_trigger_ftp_lookup(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.return_value = {"functionalThresholdPower": 400.0}
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(
+            name="FtpMix", date="2026-11-10",
+            intervals=[
+                {"distance_km": 1.0, "ftp_pct_min": 90, "ftp_pct_max": 95},
+                {"repeat": 2, "steps": [{"duration_min": 1, "ftp_pct_max": 110}]},
+            ],
+        )
+        assert res["ok"] is True
+        mock_get_client.get_power_zones_for_sport.assert_called_once_with("running")
+        top = mock_get_client.upload_workout.call_args[0][0]["workoutSegments"][0]["workoutSteps"]
+        assert top[0]["targetValueOne"] == 360.0
+        assert top[1]["workoutSteps"][0]["targetType"]["workoutTargetTypeKey"] == "power.zone"
+
+    def test_reschedule_conflict_lookup_failure_aborts(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workout_by_id.return_value = {
+            "workoutScheduleId": 501, "calendarDate": "2027-03-15", "workout": {"workoutId": 888}
+        }
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = RuntimeError("byPeriod down")
+        res = reschedule_workout(501, "2027-03-20")
+        assert "error" in res
+        mock_get_client.reschedule_workout.assert_not_called()
