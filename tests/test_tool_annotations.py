@@ -51,9 +51,9 @@ class TestRegistry:
         assert annotations.destructiveHint is True
 
     def test_read_tools_outnumber_the_writes(self) -> None:
-        # The README's "29 read / 12 write" split is only true while this holds.
+        # The README's "29 read / 13 write" split is only true while this holds.
         assert len(READ_ONLY) == 29
-        assert len(ADDITIVE) + len(DESTRUCTIVE) == 12
+        assert len(ADDITIVE) + len(DESTRUCTIVE) == 13
 
     def test_unknown_name_is_refused(self) -> None:
         # Returning None would hand the client an "unknown risk" profile, which
@@ -85,6 +85,12 @@ class TestAnnotations:
 
     def test_update_workout_overwrites_in_place_and_is_idempotent(self) -> None:
         annotations = annotations_for("garmin_update_workout")
+        assert annotations.readOnlyHint is False
+        assert annotations.destructiveHint is True
+        assert annotations.idempotentHint is True
+
+    def test_reschedule_workout_moves_date_and_is_idempotent(self) -> None:
+        annotations = annotations_for("garmin_reschedule_workout")
         assert annotations.readOnlyHint is False
         assert annotations.destructiveHint is True
         assert annotations.idempotentHint is True
