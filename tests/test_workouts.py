@@ -10,6 +10,7 @@ from garmin_mcp_lite.tools.workouts import (
     delete_workout,
     schedule_cycling_workout,
     schedule_running_workout,
+    update_workout,
 )
 
 
@@ -575,3 +576,239 @@ class TestRetryFailure:
         assert "still down" in res["error"]
         assert res["workout_id"] == 1003
         assert res["uploaded"] is True
+
+
+def _scheduled_row(schedule_id: int | None, workout_id: int, name: str) -> dict:
+    return {
+        "calendarDate": "2026-11-10",
+        "itemType": "workout",
+        "id": (schedule_id or 0) + 1,
+        "workoutScheduleId": schedule_id,
+        "workoutId": workout_id,
+        "workout": {
+            "workoutId": workout_id,
+            "workoutName": name,
+            "sportType": {"sportTypeKey": "running"},
+        },
+    }
+
+
+class TestScheduleReplace:
+    def test_replace_unschedules_existing_before_scheduling_new(self, mock_get_client: MagicMock) -> None:
+        rows = [
+            "not-a-dict",  # non-dict rows from Garmin are ignored
+            _scheduled_row(7001, 9001, "Old Easy"),
+            _scheduled_row(7002, 9002, "Old Strength"),
+        ]
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [rows, []]
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+
+        res = schedule_running_workout(
+            name="New MP", date="2026-11-10", steady_km=8.0, replace=True
+        )
+
+        assert res["ok"] is True
+        assert res["replaced"] == [
+            {"schedule_id": 7001, "workout_id": 9001, "name": "Old Easy", "sport": "running"},
+            {"schedule_id": 7002, "workout_id": 9002, "name": "Old Strength", "sport": "running"},
+        ]
+        assert res["conflicts"] == []
+        # Templates are unscheduled, never deleted from the library.
+        mock_get_client.delete_workout.assert_not_called()
+
+        calls = mock_get_client.method_calls
+        unschedule_calls = [c for c in calls if c[0] == "unschedule_workout"]
+        assert [c.args for c in unschedule_calls] == [(7001,), (7002,)]
+        unschedule_indices = [i for i, c in enumerate(calls) if c[0] == "unschedule_workout"]
+        upload_index = next(i for i, c in enumerate(calls) if c[0] == "upload_workout")
+        schedule_index = next(i for i, c in enumerate(calls) if c[0] == "schedule_workout")
+        assert unschedule_indices == sorted(unschedule_indices)
+        assert max(unschedule_indices) < upload_index < schedule_index
+
+    def test_replace_on_free_day_reports_empty_replaced(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = [[], []]
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+
+        res = schedule_running_workout(
+            name="New", date="2026-11-10", steady_km=5.0, replace=True
+        )
+        assert res["ok"] is True
+        assert res["replaced"] == []
+        mock_get_client.unschedule_workout.assert_not_called()
+
+    def test_replace_without_replace_leaves_schedule_untouched(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.upload_workout.return_value = {"workoutId": 1001}
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+        res = schedule_running_workout(name="New", date="2026-11-10", steady_km=5.0)
+        assert "replaced" not in res
+        mock_get_client.unschedule_workout.assert_not_called()
+
+    def test_replace_aborts_before_writes_when_day_lookup_fails(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.side_effect = RuntimeError("calendar down")
+        res = schedule_running_workout(
+            name="New", date="2026-11-10", steady_km=5.0, replace=True
+        )
+        assert "calendar down" in res["error"]
+        assert res["replaced"] == []
+        mock_get_client.unschedule_workout.assert_not_called()
+        mock_get_client.upload_workout.assert_not_called()
+        mock_get_client.schedule_workout.assert_not_called()
+
+    def test_replace_refuses_rows_without_schedule_id_before_unscheduling(self, mock_get_client: MagicMock) -> None:
+        rows = [_scheduled_row(7001, 9001, "Known"), _scheduled_row(None, 9002, "No sid")]
+        mock_get_client.get_scheduled_workouts_by_period.return_value = rows
+        res = schedule_running_workout(
+            name="New", date="2026-11-10", steady_km=5.0, replace=True
+        )
+        assert "no schedule_id" in res["error"]
+        assert res["replaced"] == []
+        mock_get_client.unschedule_workout.assert_not_called()
+        mock_get_client.upload_workout.assert_not_called()
+
+    def test_replace_stops_on_unschedule_failure_and_reports_partial_removal(self, mock_get_client: MagicMock) -> None:
+        rows = [_scheduled_row(7001, 9001, "First"), _scheduled_row(7002, 9002, "Second")]
+        mock_get_client.get_scheduled_workouts_by_period.return_value = rows
+        mock_get_client.unschedule_workout.side_effect = [None, RuntimeError("404 stale")]
+
+        res = schedule_running_workout(
+            name="New", date="2026-11-10", steady_km=5.0, replace=True
+        )
+
+        assert "404 stale" in res["error"]
+        assert [item["schedule_id"] for item in res["replaced"]] == [7001]
+        assert res["failed_to_unschedule"]["schedule_id"] == 7002
+        assert "hint" in res
+        mock_get_client.upload_workout.assert_not_called()
+        mock_get_client.schedule_workout.assert_not_called()
+
+    def test_replace_works_with_reused_template_and_reports_replaced_on_failure(self, mock_get_client: MagicMock) -> None:
+        rows = [_scheduled_row(7001, 9001, "Old")]
+        mock_get_client.get_scheduled_workouts_by_period.return_value = rows
+        mock_get_client.schedule_workout.return_value = {"workoutScheduleId": 2001}
+
+        ok_res = schedule_running_workout(
+            name="Reused", date="2026-11-10", workout_id=555, replace=True
+        )
+        assert ok_res["ok"] is True
+        assert ok_res["reused_template"] is True
+        assert ok_res["replaced"][0]["schedule_id"] == 7001
+        mock_get_client.upload_workout.assert_not_called()
+
+        mock_get_client.get_scheduled_workouts_by_period.return_value = rows
+        mock_get_client.schedule_workout.side_effect = RuntimeError("still down")
+        fail_res = schedule_running_workout(
+            name="Reused", date="2026-11-10", workout_id=555, replace=True
+        )
+        assert "still down" in fail_res["error"]
+        assert fail_res["replaced"][0]["schedule_id"] == 7001
+
+
+class TestUpdateWorkout:
+    def _stored(self, name: str = "Old Name", desc: str = "old desc", steps: list | None = None) -> dict:
+        return {
+            "workoutId": 1810816633,
+            "workoutName": name,
+            "description": desc,
+            "sportType": {"sportTypeId": 1, "sportTypeKey": "running"},
+            "workoutSegments": [
+                {"segmentOrder": 1, "workoutSteps": steps if steps is not None else [{"stepOrder": 1}, {"stepOrder": 2}]}
+            ],
+        }
+
+    def test_rebuilds_running_steps_in_place_without_touching_calendar(self, mock_get_client: MagicMock) -> None:
+        updated = self._stored(name="New 12K", desc="zone 2", steps=[{"stepOrder": 1}])
+        mock_get_client.get_workout_by_id.side_effect = [self._stored(), updated]
+
+        res = update_workout(
+            1810816633,
+            name="New 12K",
+            description="zone 2",
+            steady_km=12.0,
+            pace_min="5:00",
+            pace_max="5:20",
+        )
+
+        mock_get_client.update_workout.assert_called_once()
+        wid_arg, payload = mock_get_client.update_workout.call_args[0]
+        assert wid_arg == 1810816633
+        assert payload["workoutName"] == "New 12K"
+        assert payload["description"] == "zone 2"
+        assert payload["sportType"]["sportTypeKey"] == "running"
+        steps = payload["workoutSegments"][0]["workoutSteps"]
+        assert len(steps) == 1
+        assert steps[0]["endConditionValue"] == 12000.0
+        mock_get_client.schedule_workout.assert_not_called()
+        mock_get_client.unschedule_workout.assert_not_called()
+        mock_get_client.upload_workout.assert_not_called()
+
+        assert res["ok"] is True
+        assert res["verified"] is True
+        assert res["workout_id"] == 1810816633
+        assert res["steps_count"] == 1
+        assert set(res["updated"]) == {"name", "description", "steps"}
+
+    def test_name_and_description_only_preserve_existing_steps_and_sport(self, mock_get_client: MagicMock) -> None:
+        existing = self._stored(steps=[{"stepOrder": 1}, {"stepOrder": 2}])
+        stored_after = {**existing, "workoutName": "Renamed", "description": ""}
+        mock_get_client.get_workout_by_id.side_effect = [existing, stored_after]
+
+        res = update_workout("1810816633", name="Renamed", description="")
+
+        payload = mock_get_client.update_workout.call_args[0][1]
+        assert payload["workoutName"] == "Renamed"
+        assert payload["description"] == ""
+        assert payload["workoutSegments"] == existing["workoutSegments"]
+        assert set(res["updated"]) == {"name", "description"}
+        assert res["verified"] is True
+
+    def test_description_only_keeps_existing_name(self, mock_get_client: MagicMock) -> None:
+        existing = self._stored(name="Keep Me")
+        mock_get_client.get_workout_by_id.side_effect = [existing, {**existing, "description": "new note"}]
+        res = update_workout(1810816633, description="new note")
+        assert mock_get_client.update_workout.call_args[0][1]["workoutName"] == "Keep Me"
+        assert res["verified"] is True
+
+    def test_validation_errors_do_not_call_api(self, mock_get_client: MagicMock) -> None:
+        assert "error" in update_workout("abc", name="X")
+        assert "error" in update_workout(0, name="X")
+        assert "Nothing to update" in update_workout(999)["error"]
+        assert "blank" in update_workout(999, name="   ")["error"]
+        assert "pace_min and pace_max" in update_workout(999, pace_min="5:00")["error"]
+        assert "at least one step" in update_workout(999, steady_km=0)["error"]
+        assert "pace_min and pace_max" in update_workout(999, steady_km=5.0, pace_min="5:00")["error"]
+        mock_get_client.get_workout_by_id.assert_not_called()
+        mock_get_client.update_workout.assert_not_called()
+
+    def test_missing_template_returns_hint_before_writing(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_workout_by_id.side_effect = RuntimeError("API Error 404")
+        res = update_workout(999999, steady_km=5.0)
+        assert "404" in res["error"]
+        assert res["workout_id"] == 999999
+        assert "hint" in res
+        mock_get_client.update_workout.assert_not_called()
+
+    def test_update_failure_returns_error_with_id(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_workout_by_id.return_value = self._stored()
+        mock_get_client.update_workout.side_effect = RuntimeError("500 boom")
+        res = update_workout(1810816633, steady_km=5.0)
+        assert "500 boom" in res["error"]
+        assert res["workout_id"] == 1810816633
+
+    def test_readback_failure_flags_unverified(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_workout_by_id.side_effect = [self._stored(), RuntimeError("read down")]
+        res = update_workout(1810816633, name="Changed")
+        assert res["ok"] is True
+        assert res["verified"] is False
+        assert "read down" in res["warning"]
+
+    def test_readback_mismatch_flags_unverified(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_workout_by_id.side_effect = [
+            self._stored(),
+            self._stored(name="Still Old", steps=[{"stepOrder": 1}, {"stepOrder": 2}]),
+        ]
+        res = update_workout(1810816633, name="Wanted", steady_km=5.0)
+        assert res["ok"] is True
+        assert res["verified"] is False
+        assert "warning" in res

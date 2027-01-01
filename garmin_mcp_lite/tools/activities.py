@@ -11,6 +11,18 @@ from garmin_mcp_lite.tools._common import (
 )
 
 
+def _int_metric(value: Any) -> int | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return int(round(float(value)))
+
+
+def _round_metric(value: Any, digits: int) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return round(float(value), digits)
+
+
 def _weather_summary(raw: Any) -> dict:
     """Garmin fills every field with null when no station data was attached."""
     weather = as_dict(raw)
@@ -115,6 +127,13 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
                 Supported values: "splits", "hrZones", "laps", "weather",
                 "gear", "typedSplits".
                 Omit to return the summary and training-load metrics only.
+
+    The summary also carries running power and dynamics straight from
+    `summaryDTO` (no extra request): `avg_power_watts` / `normalized_power_watts`
+    / `max_power_watts` (W), `ground_contact_time_ms` (ms), `stride_length_cm`
+    and `vertical_oscillation_cm` (cm, not mm), `vertical_ratio_pct` (%),
+    `cadence` (spm, from `averageRunCadence`) and `max_cadence` (spm). Fields a
+    sport does not record are returned as null.
     """
     client = get_client()
     # garminconnect treats activity IDs as path segments; pass the str form it
@@ -127,14 +146,21 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
     activity["activityType"] = raw.get("activityTypeDTO")
     activity["startTimeLocal"] = activity.get("startTimeLocal") or as_dict(raw.get("metadataDTO")).get("startTimeLocal")
 
+    cadence = activity.get("averageRunCadence") or activity.get("averageRunningCadenceInStepsPerMinute")
     result = summarize_activity(activity, activity_id=activity_id)
     result.update(
         {
             "elevation_gain_m": activity.get("elevationGain"),
             "steps": int(activity["steps"]) if activity.get("steps") else None,
-            "cadence": int(activity["averageRunningCadenceInStepsPerMinute"])
-            if activity.get("averageRunningCadenceInStepsPerMinute")
-            else None,
+            "cadence": _round_metric(cadence, 1),
+            "max_cadence": _int_metric(activity.get("maxRunCadence")),
+            "avg_power_watts": _int_metric(activity.get("averagePower")),
+            "normalized_power_watts": _int_metric(activity.get("normalizedPower")),
+            "max_power_watts": _int_metric(activity.get("maxPower")),
+            "ground_contact_time_ms": _int_metric(activity.get("groundContactTime")),
+            "stride_length_cm": _round_metric(activity.get("strideLength"), 2),
+            "vertical_oscillation_cm": _round_metric(activity.get("verticalOscillation"), 2),
+            "vertical_ratio_pct": _round_metric(activity.get("verticalRatio"), 2),
             "training_load": activity.get("activityTrainingLoad"),
             "training_effect": {
                 "aerobic": activity.get("trainingEffect"),

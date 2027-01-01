@@ -71,6 +71,88 @@ class TestGetActivityDetail:
         assert result["typed_splits"]["error"] == "splits down"
 
 
+class TestSummaryDynamics:
+    def test_running_power_and_dynamics_pass_through_without_extra_calls(self, mock_get_client) -> None:
+        summary = dict(mock_get_client.get_activity.return_value["summaryDTO"])
+        summary.update({
+            "averagePower": 317.0,
+            "normalizedPower": 321.0,
+            "maxPower": 389.0,
+            "groundContactTime": 251.0,
+            "strideLength": 107.70999755859376,
+            "verticalOscillation": 8.44000015258789,
+            "verticalRatio": 7.840000152587891,
+            "averageRunCadence": 176.203125,
+            "maxRunCadence": 183.0,
+        })
+        mock_get_client.get_activity.return_value = {
+            **mock_get_client.get_activity.return_value,
+            "summaryDTO": summary,
+        }
+
+        result = get_activity_detail(25522272960)
+
+        mock_get_client.get_activity.assert_called_once_with("25522272960")
+        assert result["avg_power_watts"] == 317
+        assert result["normalized_power_watts"] == 321
+        assert result["max_power_watts"] == 389
+        assert result["ground_contact_time_ms"] == 251
+        assert result["stride_length_cm"] == 107.71
+        assert result["vertical_oscillation_cm"] == 8.44
+        assert result["vertical_ratio_pct"] == 7.84
+        assert result["cadence"] == 176.2
+        assert result["max_cadence"] == 183
+
+    def test_average_run_cadence_wins_over_legacy_key(self, mock_get_client) -> None:
+        summary = dict(mock_get_client.get_activity.return_value["summaryDTO"])
+        summary["averageRunCadence"] = 176.203125
+        summary["averageRunningCadenceInStepsPerMinute"] = 88.1
+        mock_get_client.get_activity.return_value = {
+            **mock_get_client.get_activity.return_value,
+            "summaryDTO": summary,
+        }
+        assert get_activity_detail(12345)["cadence"] == 176.2
+
+    def test_legacy_cadence_key_still_works(self) -> None:
+        # conftest's default summary carries only averageRunningCadenceInStepsPerMinute.
+        assert get_activity_detail(12345)["cadence"] == 82
+
+    def test_absent_dynamics_and_power_are_none(self, mock_get_client) -> None:
+        summary = dict(mock_get_client.get_activity.return_value["summaryDTO"])
+        for key in (
+            "averageRunningCadenceInStepsPerMinute",
+            "averageRunCadence",
+            "maxRunCadence",
+            "averagePower",
+            "normalizedPower",
+            "maxPower",
+            "groundContactTime",
+            "strideLength",
+            "verticalOscillation",
+            "verticalRatio",
+        ):
+            summary.pop(key, None)
+        mock_get_client.get_activity.return_value = {
+            **mock_get_client.get_activity.return_value,
+            "summaryDTO": summary,
+        }
+
+        result = get_activity_detail(12345)
+
+        for key in (
+            "avg_power_watts",
+            "normalized_power_watts",
+            "max_power_watts",
+            "ground_contact_time_ms",
+            "stride_length_cm",
+            "vertical_oscillation_cm",
+            "vertical_ratio_pct",
+            "cadence",
+            "max_cadence",
+        ):
+            assert result[key] is None
+
+
 class TestPartialUpdate:
     def test_a_field_that_fails_is_named_not_silently_dropped(self, mock_get_client) -> None:
         # The name landed, the type did not: the caller has to know the account
