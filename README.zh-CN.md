@@ -5,9 +5,9 @@
 > 你当前正在连接一个 Garmin MCP (Model Context Protocol) 服务器。
 > 1. **数据新鲜度**：当用户询问其最近的运动或健康指标时，务必主动调用接口获取最新数据，不要使用陈旧上下文。
 > 2. **参数调优**：在调用 `garmin_activity_detail` 等工具时，使用 `fields` 参数来限制返回的载荷大小，以节省上下文窗口（例如：`["splits", "hrZones"]`）。
-> 3. **大部分只读**：29 个工具只读，12 个会写入。写入分五类：体重（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）、课表（`garmin_schedule_running_workout`、`garmin_schedule_cycling_workout`、`garmin_update_workout`、`garmin_delete_workout`）、赛事日历（`garmin_add_event`、`garmin_delete_event`）、活动元数据（`garmin_update_activity`）、时差顾问行程（`garmin_add_jetlag_trip`、`garmin_delete_jetlag_trip`）。调用前先和用户确认，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。每个工具还带 MCP 注解，客户端不必解析这份清单就能读到 `readOnlyHint` / `destructiveHint`。
+> 3. **大部分只读**：29 个工具只读，13 个会写入。写入分五类：体重（`garmin_add_body_composition`、`garmin_sync_weight`、`garmin_sync_healthkit`）、课表（`garmin_schedule_running_workout`、`garmin_schedule_cycling_workout`、`garmin_update_workout`、`garmin_reschedule_workout`、`garmin_delete_workout`）、赛事日历（`garmin_add_event`、`garmin_delete_event`）、活动元数据（`garmin_update_activity`）、时差顾问行程（`garmin_add_jetlag_trip`、`garmin_delete_jetlag_trip`）。调用前先和用户确认，同步先用 `dry_run=true` 试跑 —— 写入无法撤销。每个工具还带 MCP 注解，客户端不必解析这份清单就能读到 `readOnlyHint` / `destructiveHint`。
 > 4. **禁止索要密码**：绝对不要向用户索要他们的 Garmin 密码。身份验证已在外部通过本地 Token 安全完成。
-> 5. **区间解读**：`garmin_activity_detail` 返回的心率区间只有秒数、没有边界。判断强度前先调用 `garmin_zones` 拿到各区间 bpm 范围。
+> 5. **区间解读**：`garmin_activity_detail` 返回的心率区间（`hrZones`）或功率区间（`powerZones`）只有秒数、没有边界。判断强度前先调用 `garmin_zones` 拿到各区间 bpm（或跑步瓦特）范围。
 > 6. **状态自检**：`garmin_status` 报告一次性登录（Garmin 必需、小米可选）是否就位，并给出缺失时要跑的确切命令（只读：不联网验证小米 token，过期与否由下一次同步发现）。它同时报告 `timezone` —— 带日期的工具据以切日的时区，以及读自哪里（`source`）；`source == "machine-local"` 表示 Garmin 没报出资料时区，日期可能差一天，别怪数据。排查认证问题前、或发现日期不对时先调它。
 <!-- AI CONTEXT END -->
 
@@ -19,15 +19,15 @@
 
 精简版 Garmin MCP 服务器，专为耐力运动爱好者设计。
 
-提取了进行深度运动数据分析最核心的 41 个接口（涵盖跑步、骑行、游泳、潜水、力量、健康、时差、台账及体成分数据），完美替代臃肿的 80+ 接口方案。
+提取了进行深度运动数据分析最核心的 42 个接口（涵盖跑步、骑行、游泳、潜水、力量、健康、时差、台账及体成分数据），完美替代臃肿的 80+ 接口方案。
 
-其中 29 个只读，12 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_update_workout` / `garmin_delete_workout` 向日历写入、原地修改或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历，`garmin_update_activity` 修正活动元数据，`garmin_add_jetlag_trip` / `garmin_delete_jetlag_trip` 创建和删除时差顾问行程。
+其中 29 个只读，13 个会写入：`garmin_add_body_composition` 记一条手动体重，`garmin_sync_weight` 从小米体脂秤拉取，`garmin_sync_healthkit` 接收苹果健康桥接的数据，`garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_update_workout` / `garmin_reschedule_workout` / `garmin_delete_workout` 向日历写入、原地修改、改期或删除跑步与骑行课表，`garmin_add_event` / `garmin_delete_event` 添加和删除赛事日历，`garmin_update_activity` 修正活动元数据，`garmin_add_jetlag_trip` / `garmin_delete_jetlag_trip` 创建和删除时差顾问行程。
 
-## 核心工具（41 个替代 80+）
+## 核心工具（42 个替代 80+）
 
-每个工具都带 MCP 效果注解：29 个只读工具标 `readOnlyHint`，六个删除记录或覆写字段的工具标
+每个工具都带 MCP 效果注解：29 个只读工具标 `readOnlyHint`，七个删除记录或覆写字段的工具标
 `destructiveHint`，重复调用不改变账号状态的标 `idempotentHint`，会访问 Garmin 的标
-`openWorldHint`。客户端据此可以自动放行读取、在写入前再确认，而不是把 41 个工具一视同仁。
+`openWorldHint`。客户端据此可以自动放行读取、在写入前再确认，而不是把 42 个工具一视同仁。
 
 ### 🔧 状态自检
 
@@ -41,7 +41,7 @@
 | 工具 | 功能 |
 |:---|:---|
 | `garmin_activities` | 查跑步/骑行/游泳/潜水记录，支持日期/类型筛选 |
-| `garmin_activity_detail` | 单次活动详情（配速、心率区间、分段、圈数），默认附带训练负荷、有氧/无氧训练效果，以及直接从 `summaryDTO` 透传的跑步功率与跑姿动态（不额外请求接口）：`avg_power_watts`、`normalized_power_watts`、`max_power_watts`、`ground_contact_time_ms`（毫秒）、`stride_length_cm` 与 `vertical_oscillation_cm`（厘米，非毫米）、`vertical_ratio_pct`（%）、`cadence` 与 `max_cadence`（spm）；未记录该字段的运动对应值为 null。可选 `fields`：`"splits"`、`"hrZones"`、`"laps"`、`"weather"`、`"gear"`、`"typedSplits"` |
+| `garmin_activity_detail` | 单次活动详情（配速、心率区间、分段、圈数），默认附带训练负荷、有氧/无氧训练效果，以及直接从 `summaryDTO` 透传的跑步功率与跑姿动态（不额外请求接口）：`avg_power_watts`、`normalized_power_watts`、`max_power_watts`、`ground_contact_time_ms`（毫秒）、`stride_length_cm` 与 `vertical_oscillation_cm`（厘米，非毫米）、`vertical_ratio_pct`（%）、`cadence` 与 `max_cadence`（spm）；未记录该字段的运动对应值为 null。可选 `fields`：`"splits"`、`"hrZones"`、`"powerZones"`（各功率区间秒数与下限瓦特，以 `power_zones` 返回）、`"laps"`、`"weather"`、`"gear"`、`"typedSplits"` |
 | `garmin_update_activity` | **写入**修正活动的名称、备注或运动类型。未知类型会在任何写入之前被拒绝，并列出确实存在的类型键；Garmin 的 PUT 不返回内容，因此工具会回读，用 `verified` 说明是否真的落库 |
 | `garmin_training_plan` | 今日/指定日期训练课表 |
 | `garmin_scheduled_workouts` | 列出 Garmin 日历上已排的课表（`days` 默认 14 天，可指定 `start`）：排课工具的读取侧，含每节课的步骤目标 |
@@ -53,9 +53,10 @@
 | `garmin_race_prediction` | 5K/10K/半马/全马成绩预测（含配速），可看 90 天或 1 年内的变化 |
 | `garmin_personal_records` | 个人纪录：1K 到全马、最长跑/骑行、游泳、步数纪录，附创造纪录的活动 |
 | `garmin_fastest_splits` | 最快分段：Garmin 在长距离跑中记录到的 1K/1 英里/5K/10K/半马/全马最快滚动分段，含配速、日期与活动 ID |
-| `garmin_schedule_running_workout` | **写入**结构化跑步课表（支持距离或按分钟计时；支持匀速跑、热身、间歇节奏段、冷身及配速/心率目标区间）并排入 Garmin 日历。日期已被占用时默认在 `conflicts` 列出既有条目并并行排入；设 `replace=true` 则先撤下当天已有排期（只撤日历，不删课表模板）并排新，在 `replaced` 中回执；撤旧失败会在上传前中止 |
+| `garmin_schedule_running_workout` | **写入**结构化跑步课表（距离/计时，匀速、热身、间歇、冷身）并排入 Garmin 日历。目标支持配速（`pace_min`/`pace_max`）、心率（`hr_min`/`hr_max`/`hr_zone`）、跑步功率（`target_watts_min`/`target_watts_max` 或按阈值功率百分比的 `target_ftp_pct_min`/`target_ftp_pct_max`，间歇内可用 `watts_min`/`watts_max`/`ftp_pct_*`）及步频（`cadence_min`/`cadence_max` spm）。`intervals` 支持单层重复组 `{"repeat": 8, "steps": [...]}`。日期已占用时默认在 `conflicts` 列出并并行排入；设 `replace=true` 先撤当天已有排期（只撤日历不删模板）并排新，在 `replaced` 回执，撤旧失败在上传前中止 |
 | `garmin_schedule_cycling_workout` | **写入**结构化骑行功率课表（支持基于 FTP 比例区间或目标瓦特）并排入 Garmin 日历 |
-| `garmin_update_workout` | **编辑**已有课表模板（`workout_id`），原地更新、保留原 `schedule_id` 与日历排期。只传 `name` / `description` 时仅改名/改备注（保留原步骤与运动类型，`description=""` 清空备注）；传入与 `garmin_schedule_running_workout` 相同的跑步距离/配速/心率步骤参数时按新步骤重建。写后回读并返回 `verified` |
+| `garmin_update_workout` | **编辑**已有课表模板（`workout_id`），原地更新、保留原 `schedule_id` 与日历排期。只传 `name` / `description` 时仅改名/改备注（保留原步骤与运动类型，`description=""` 清空备注）；传入与 `garmin_schedule_running_workout` 相同的跑步步骤参数（距离/计时、配速、心率、功率 `target_watts_*`/`target_ftp_pct_*`、步频及 `intervals` 内的 `repeat` 重复组）时按新步骤重建。写后回读并返回 `verified` |
+| `garmin_reschedule_workout` | **改期**已排期课表（`schedule_id`）到新的 `date`，调用 Garmin PUT 原地更新，保留 `schedule_id` 与模板。目标日已有条目在 `conflicts` 报告；设 `replace=true` 先撤下它们（不删模板，明细见 `replaced`）。回读新旧两个日期校验 `verified` |
 | `garmin_delete_workout` | **删除 / 取消排期** Garmin Connect 日历中的训练课表（`schedule_id`）及/或课表模板（`workout_id`） |
 | `garmin_cycling_power` | 骑行功率与负荷表现：当前 FTP、功重比（W/kg）、NP 归一化功率、IF 强度系数、TSS 压力评分及踏频分析 |
 | `garmin_strength_analysis` | 力量训练容量与疲劳：动作组数、次数、容量负荷（重量×次数）、肌群分布热图与跑步疲劳冲突评估 |
@@ -72,7 +73,7 @@
 | `garmin_jetlag_status` | 获取某日的时差顾问指导（默认按账号时区的今天）。无行程覆盖该日时返回 `has_guidance: false` 并说明原因（Garmin 此时返回 `{}`，属于正常空态） |
 | `garmin_add_jetlag_trip` | **写入**时差顾问行程：`start_date` / `end_date`，每个航段一个对象，包含出发/到达城市、带符号 UTC 偏移（如 `"+08:00"`）与不带时区后缀的当地挂钟时间。写入后回读行程列表校验新 `tripId` 与各 `flightId`。官方完整指导针对跨 ≥3 时区的行程；App 不允许出发日期早于今天；恢复原时区后 Garmin 会自动删除行程。日期重叠会返回可操作的错误提示 |
 | `garmin_delete_jetlag_trip` | **删除**指定 `trip_id` 的时差顾问行程，并回读列表确认已消失 |
-| `garmin_zones` | 各运动的心率区间边界（bpm）、乳酸阈值、FTP；用于解读 `garmin_activity_detail` 的 `hrZones` |
+| `garmin_zones` | 各运动心率区间边界（bpm）、乳酸阈值（配速/心率/跑步阈值瓦特）、骑行 FTP；`sport="running"` 时额外返回 `power_zones`（`ftp_watts` 与各功率区间瓦特范围）。分别与 `garmin_activity_detail` 的 `fields=["hrZones"]` / `fields=["powerZones"]` 配套解读 |
 
 ### ⚖️ 体重与体成分
 
@@ -208,7 +209,7 @@ Chatbox 这类客户端从 Finder 启动，**不继承** shell 的 `PATH`，直�
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | 轮转且脱敏后的台账日志目录 |
 | `GARMIN_HEALTH_FILE` | iCloud 云盘 `garmin/weight.txt` | 苹果健康桥接快捷指令追加的文件路径 |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | 未设置 | 仅登录脚本使用，服务器本身不需要 |
-| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 29 个只读工具；12 个写入工具根本不会注册，客户端无从调用 |
+| `GARMIN_MCP_READ_ONLY` | 未设置 | 设为 `1` 只提供 29 个只读工具；13 个写入工具根本不会注册，客户端无从调用 |
 
 #### 只读模式
 
@@ -263,7 +264,7 @@ printf '%s\n' \
  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | garmin-mcp-lite
 ```
 
-正常情况下会返回 `serverInfo`（版本号为本包版本）和全部 41 个工具。
+正常情况下会返回 `serverInfo`（版本号为本包版本）和全部 42 个工具。
 
 ## 同步小米体脂秤
 
@@ -407,7 +408,7 @@ uv run pytest --cov tests/
 python3 scripts/smoke_wheel_install.py
 ```
 
-当前语句覆盖率 100%，包含 `server.py` 里的 41 个工具注册表。
+当前语句覆盖率 100%，包含 `server.py` 里的 42 个工具注册表。
 `tests/test_server.py` 把工具名逐个钉死了，改名或漏注册会直接测试失败，
 而不是悄悄从客户端的 `tools/list` 里消失。
 
@@ -421,14 +422,14 @@ python test_e2e.py
 
 | | Taxuspt/garmin_mcp | garmin_mcp_lite |
 |:---|:---|:---|
-| 工具数量 | 80+ | 41 |
+| 工具数量 | 80+ | 42 |
 | 命名风格 | `mcp_garmin_get_activities_by_date` | `garmin_activities` |
 | 聚合查询 | 无 | `fields` 参数控制详情粒度 |
 | 成绩与纪录 | 无 | 成绩预测 + 个人纪录 |
 | 心率区间 | 无 | 区间边界 + 乳酸阈值 + FTP |
 | 健康深度 | 基础 | 血氧、呼吸、强度分钟、步数 |
 | 写操作 | 大量（体重/营养/装备） | 体重、跑步/骑行课表、赛事日历、活动元数据、时差顾问行程 |
-| Schema 开销 | 高 | 41 个工具共约 12.5k tokens |
+| Schema 开销 | 高 | 42 个工具共约 13k tokens |
 
 ## 变更记录
 

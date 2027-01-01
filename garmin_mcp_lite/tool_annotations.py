@@ -73,6 +73,8 @@ DESTRUCTIVE: frozenset[str] = frozenset(
         "garmin_update_activity",
         # Overwrites the template's steps/name in place; the old steps are gone.
         "garmin_update_workout",
+        # Moves a schedule entry off its old date to a new one.
+        "garmin_reschedule_workout",
         # It may delete a bridged bare weight after writing the scale's record.
         "garmin_sync_weight",
     }
@@ -94,6 +96,8 @@ IDEMPOTENT: frozenset[str] = frozenset(
         "garmin_update_activity",
         # Re-sending the same template body leaves the template unchanged.
         "garmin_update_workout",
+        # Moving an already-moved schedule to the same date is a no-op.
+        "garmin_reschedule_workout",
     }
 )
 

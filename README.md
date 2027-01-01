@@ -7,10 +7,10 @@
 > You are interfacing with a Garmin MCP (Model Context Protocol) server. 
 > 1. **Data Freshness**: Always query the data if the user asks about their recent workouts or health metrics.
 > 2. **Parameter Tuning**: Use the `fields` parameter in tools like `garmin_activity_detail` to limit the response payload and save context window (e.g., `["splits", "hrZones"]`).
-> 3. **Mostly Read-Only**: 29 tools read, 12 write. The writes are weight data (`garmin_add_body_composition`, `garmin_sync_weight`, `garmin_sync_healthkit`), workouts (`garmin_schedule_running_workout`, `garmin_schedule_cycling_workout`, `garmin_update_workout`, `garmin_delete_workout`), calendar events (`garmin_add_event`, `garmin_delete_event`), activity metadata (`garmin_update_activity`) and Jet Lag Adviser trips (`garmin_add_jetlag_trip`, `garmin_delete_jetlag_trip`): confirm with the user before calling, and prefer `dry_run=true` for the syncs — there is no undo. Each tool also reports MCP annotations, so a client can see `readOnlyHint` / `destructiveHint` without parsing this list.
+> 3. **Mostly Read-Only**: 29 tools read, 13 write. The writes are weight data (`garmin_add_body_composition`, `garmin_sync_weight`, `garmin_sync_healthkit`), workouts (`garmin_schedule_running_workout`, `garmin_schedule_cycling_workout`, `garmin_update_workout`, `garmin_reschedule_workout`, `garmin_delete_workout`), calendar events (`garmin_add_event`, `garmin_delete_event`), activity metadata (`garmin_update_activity`) and Jet Lag Adviser trips (`garmin_add_jetlag_trip`, `garmin_delete_jetlag_trip`): confirm with the user before calling, and prefer `dry_run=true` for the syncs — there is no undo. Each tool also reports MCP annotations, so a client can see `readOnlyHint` / `destructiveHint` without parsing this list.
 > 4. **No Password Request**: Never ask the user for their Garmin password. Authentication is handled out-of-band via a local token.
 > 5. **Health Tip**: `garmin_health` now supports a `metric` parameter — use `"steps"`, `"sleep"`, `"hrv"`, `"spo2"`, `"body_battery"`, etc., to query specific data and save context window.
-> 6. **Zone Context**: `garmin_activity_detail` returns seconds per heart rate zone but no boundaries. Call `garmin_zones` first to get the bpm ranges before judging intensity.
+> 6. **Zone Context**: `garmin_activity_detail` returns seconds per heart rate zone (`hrZones`) or power zone (`powerZones`) but no boundaries. Call `garmin_zones` first to get the bpm (or running watt) ranges before judging intensity.
 > 7. **Setup Check**: `garmin_status` reports whether the one-time logins (Garmin required, Mi Fitness optional) are valid and, when not, the exact command to run next. It also reports `timezone` — the zone the date-based tools key their days by, with the `source` it was read from. `source == "machine-local"` means Garmin did not report the profile zone, so a day can be off by one: check it before blaming the data. Call it before troubleshooting anything auth-related, or when a date looks wrong.
 <!-- AI CONTEXT END -->
 
@@ -22,18 +22,18 @@
 
 A lightweight Garmin Model Context Protocol (MCP) server, designed specifically for endurance athletes.
 
-It exposes **41 precisely-curated endpoints** for deep analysis of running, cycling, swimming, diving, strength, and health data — replacing bulky 80+ endpoint alternatives with a clean, focused toolset.
+It exposes **42 precisely-curated endpoints** for deep analysis of running, cycling, swimming, diving, strength, and health data — replacing bulky 80+ endpoint alternatives with a clean, focused toolset.
 
-29 of them read. Twelve write: `garmin_add_body_composition` for a single manual weigh-in, `garmin_sync_weight` to pull them from a Xiaomi body-fat scale, `garmin_sync_healthkit` for scales whose apps write to Apple Health, `garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_update_workout` / `garmin_delete_workout` to schedule, edit in place and delete structured workouts on your Garmin calendar, `garmin_add_event` / `garmin_delete_event` to manage race calendar events, `garmin_update_activity` to correct an activity's name, description or sport type, and `garmin_add_jetlag_trip` / `garmin_delete_jetlag_trip` to manage Jet Lag Adviser trips.
+29 of them read. Thirteen write: `garmin_add_body_composition` for a single manual weigh-in, `garmin_sync_weight` to pull them from a Xiaomi body-fat scale, `garmin_sync_healthkit` for scales whose apps write to Apple Health, `garmin_schedule_running_workout` / `garmin_schedule_cycling_workout` / `garmin_update_workout` / `garmin_reschedule_workout` / `garmin_delete_workout` to schedule, edit in place, move dates and delete structured workouts on your Garmin calendar, `garmin_add_event` / `garmin_delete_event` to manage race calendar events, `garmin_update_activity` to correct an activity's name, description or sport type, and `garmin_add_jetlag_trip` / `garmin_delete_jetlag_trip` to manage Jet Lag Adviser trips.
 
-## Core Tools (41)
+## Core Tools (42)
 
 Every tool carries MCP effect annotations: `readOnlyHint` for the 29 that change
-nothing, `destructiveHint` for the six that delete a record or overwrite a
+nothing, `destructiveHint` for the seven that delete a record or overwrite a
 field, `idempotentHint` for the calls that leave the account where the previous
 call left it, and `openWorldHint` for everything that talks to Garmin. A client
 can use them to auto-approve reads and ask before writes instead of treating all
-41 the same.
+42 the same.
 
 ### 🔧 Setup & Diagnosis
 
@@ -47,7 +47,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 | Tool | Functionality |
 |:---|:---|
 | `garmin_activities` | List running/cycling/swimming/diving records with date & type filters. |
-| `garmin_activity_detail` | Get single activity details (pace, heart rate zones, splits, laps) plus training load, aerobic/anaerobic training effect, and running power/dynamics from `summaryDTO` at no extra API cost: `avg_power_watts`, `normalized_power_watts`, `max_power_watts`, `ground_contact_time_ms` (ms), `stride_length_cm` and `vertical_oscillation_cm` (cm, not mm), `vertical_ratio_pct` (%), `cadence` and `max_cadence` (spm). Optional `fields`: `"splits"`, `"hrZones"`, `"laps"`, `"weather"`, `"gear"`, `"typedSplits"`. |
+| `garmin_activity_detail` | Get single activity details (pace, heart rate zones, splits, laps) plus training load, aerobic/anaerobic training effect, and running power/dynamics from `summaryDTO` at no extra API cost: `avg_power_watts`, `normalized_power_watts`, `max_power_watts`, `ground_contact_time_ms` (ms), `stride_length_cm` and `vertical_oscillation_cm` (cm, not mm), `vertical_ratio_pct` (%), `cadence` and `max_cadence` (spm). Optional `fields`: `"splits"`, `"hrZones"`, `"powerZones"` (seconds and lower watt bound per power zone, returned as `power_zones`), `"laps"`, `"weather"`, `"gear"`, `"typedSplits"`. |
 | `garmin_update_activity` | **Write** a corrected name, description or sport type onto an activity. An unknown `activity_type` is refused with the keys that exist, before anything is written; Garmin's PUT returns no body, so the result is read back and `verified` says whether it landed. |
 | `garmin_training_plan` | Get today's or a specific date's scheduled training workout. |
 | `garmin_scheduled_workouts` | List the workouts already on your Garmin calendar for a window (`days`, default 14, from `start` or the account's today) — the read side of the schedule tools, with each workout's step targets. |
@@ -59,9 +59,10 @@ can use them to auto-approve reads and ask before writes instead of treating all
 | `garmin_race_prediction` | Predicted 5K/10K/half/marathon finish times with pace, plus the change over a 90-day or 1-year window. |
 | `garmin_personal_records` | Personal bests (1K → marathon, longest run/ride, swim times, step records) with the activity that set each one. |
 | `garmin_fastest_splits` | Fastest rolling efforts Garmin recorded at 1K, 1 mile, 5K, 10K, half and full marathon inside longer runs, with pace, date, and activity ID. |
-| `garmin_schedule_running_workout` | **Write** a structured running workout (distance or duration; steady, warmup, intervals, cooldown with pace or heart-rate targets) and schedule it to your Garmin calendar. An occupied date reports existing entries in `conflicts` and still schedules alongside them unless `replace=true`, which unschedules them first (never deletes their templates) and reports them in `replaced`, aborting before upload if any cannot be removed. |
+| `garmin_schedule_running_workout` | **Write** a structured running workout (distance or duration; steady, warmup, intervals, cooldown) and schedule it to your Garmin calendar. Targets: pace (`pace_min`/`pace_max`), HR (`hr_min`/`hr_max`/`hr_zone`), running power (`target_watts_min`/`target_watts_max` or `target_ftp_pct_min`/`target_ftp_pct_max` of running threshold power; per-interval `watts_min`/`watts_max`/`ftp_pct_*`), and cadence (`cadence_min`/`cadence_max` in spm). `intervals` also accepts one-level repeat groups `{"repeat": 8, "steps": [...]}`. An occupied date reports existing entries in `conflicts` and still schedules alongside them unless `replace=true`, which unschedules them first (never deletes their templates) and reports them in `replaced`, aborting before upload if any cannot be removed. |
 | `garmin_schedule_cycling_workout` | **Write** a structured cycling workout with power/FTP targets and schedule it to your Garmin calendar. |
-| `garmin_update_workout` | **Edit** an existing workout template in place (`workout_id`) without unscheduling or changing `schedule_id`. Pass `name` / `description` only to rename or edit notes (keeps steps and sport; `description=""` clears), or pass the running step/pace/HR parameters (same as `garmin_schedule_running_workout`) to rebuild the steps as a running workout. Reads back `get_workout_by_id` and reports `verified`. |
+| `garmin_update_workout` | **Edit** an existing workout template in place (`workout_id`) without unscheduling or changing `schedule_id`. Pass `name` / `description` only to rename or edit notes (keeps steps and sport; `description=""` clears), or pass the running step parameters (distance/time, pace, HR, power `target_watts_*`/`target_ftp_pct_*`, cadence, and `repeat` blocks in `intervals` — same as `garmin_schedule_running_workout`) to rebuild the steps. Reads back `get_workout_by_id` and reports `verified`. |
+| `garmin_reschedule_workout` | **Move** an already-scheduled workout (`schedule_id`) to a new `date` via Garmin's PUT, keeping `schedule_id` and the linked template. Reports remaining target-day entries in `conflicts` (or unschedules them first with `replace=true` without deleting templates, listing them in `replaced`). Reads back both old and new dates to report `verified`. |
 | `garmin_delete_workout` | **Delete / Unschedule** a workout from your Garmin Connect calendar (`schedule_id`) and/or library (`workout_id`). |
 | `garmin_cycling_power` | Get cycling FTP, power metrics (NP, IF, TSS), cadence, and recent rides. |
 | `garmin_strength_analysis` | Get strength training analysis: active sets, reps, volume load, muscle groups, and runner fatigue advice. |
@@ -78,7 +79,7 @@ can use them to auto-approve reads and ask before writes instead of treating all
 | `garmin_jetlag_status` | Get Garmin's Jet Lag Adviser guidance for a date (defaults to today in the account's timezone). Returns `has_guidance: false` with an explanation when no trip covers that date; Garmin returns `{}` in that case. |
 | `garmin_add_jetlag_trip` | **Write** a Jet Lag Adviser trip: `start_date` / `end_date` plus one dict per flight leg with local origin/destination location, signed UTC offset (e.g. `"+08:00"`) and local wall-clock timestamp with no timezone suffix. Reads the trip list back to verify the new `tripId` and `flightId`s. Official guidance targets trips crossing 3+ time zones; the Connect app does not allow departure dates in the past; Garmin deletes a trip after recovery. Overlapping dates return an actionable error. |
 | `garmin_delete_jetlag_trip` | **Delete** a Jet Lag Adviser trip by `trip_id`, then read the trip list back to confirm it is gone. |
-| `garmin_zones` | Heart rate zone boundaries (bpm ranges) per sport, plus lactate threshold and FTP. Use it to interpret the `hrZones` durations returned by `garmin_activity_detail`. |
+| `garmin_zones` | Heart rate zone boundaries (bpm ranges) per sport, plus lactate threshold (pace, HR, running threshold watts) and cycling FTP. For `sport="running"` also returns `power_zones` (`ftp_watts` and watt ranges) — pair with `garmin_activity_detail` `fields=["powerZones"]`, and `hr_zones` with `fields=["hrZones"]`. |
 
 ### ⚖️ Body Composition
 
@@ -214,7 +215,7 @@ GUI clients such as Chatbox are launched from Finder and do **not** inherit your
 | `GARMIN_LOG_DIR` | `~/.garmin-mcp-lite/logs` | Where the rotating, redacted ledger log is written. |
 | `GARMIN_HEALTH_FILE` | iCloud Drive `garmin/weight.txt` | The file the Apple Health bridge Shortcut appends to. |
 | `GARMIN_EMAIL` / `GARMIN_PASSWORD` | unset | Login script only. Never needed by the server itself. |
-| `GARMIN_MCP_READ_ONLY` | unset | Set to `1` to offer only the 29 read tools. The twelve writes are not registered at all, so a client cannot call them. |
+| `GARMIN_MCP_READ_ONLY` | unset | Set to `1` to offer only the 29 read tools. The thirteen writes are not registered at all, so a client cannot call them. |
 
 #### Read-only mode
 
@@ -272,7 +273,7 @@ printf '%s\n' \
  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | garmin-mcp-lite
 ```
 
-Expect a `serverInfo` line reporting this package's version, followed by all 41 tools.
+Expect a `serverInfo` line reporting this package's version, followed by all 42 tools.
 
 ## Syncing a Xiaomi Body-Fat Scale
 
@@ -417,7 +418,7 @@ python3 scripts/smoke_wheel_install.py
 ```
 
 The suite is at 100% statement coverage across every module, including the
-41-tool registry in `server.py`. `tests/test_server.py` pins the exact tool
+42-tool registry in `server.py`. `tests/test_server.py` pins the exact tool
 names, so a rename or a dropped `add_tool()` call fails a test instead of
 silently disappearing from a client's `tools/list`.
 
@@ -432,7 +433,7 @@ python test_e2e.py
 
 | | Taxuspt/garmin_mcp | garmin_mcp_lite |
 |:---|:---|:---|
-| Tool Count | 80+ | 41 |
+| Tool Count | 80+ | 42 |
 | Naming | `mcp_garmin_get_activities_by_date` | `garmin_activities` |
 | Deep Queries | No | `fields` parameter controls detail granularity |
 | Training Load | Basic | Acute load + load focus distribution |
@@ -441,7 +442,7 @@ python test_e2e.py
 | Health Depth | Basic | SpO2, respiration, intensity minutes, steps |
 | Race/Challenge | No | Events calendar + challenge progress |
 | Write Ops | Heavy (weight/nutrition/gear) | Weight, workouts, race events, activity metadata, Jet Lag Adviser trips |
-| Schema cost | High | ~12.5k tokens for all 41 tools |
+| Schema cost | High | ~13k tokens for all 42 tools |
 
 ## Changelog
 

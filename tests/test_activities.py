@@ -59,6 +59,18 @@ class TestGetActivityDetail:
         result = get_activity_detail(12345, fields=["typedSplits"])
         assert result["typed_splits"]["splits"][0]["type"] == "INTERVAL_ACTIVE"
 
+    def test_includes_power_zones_when_requested(self, mock_get_client) -> None:
+        zones = [{"zoneNumber": 2, "secsInZone": 1799.962, "zoneLowBoundary": 319}]
+        mock_get_client.get_activity_power_in_timezones.return_value = zones
+        result = get_activity_detail(12345, fields=["powerZones"])
+        mock_get_client.get_activity_power_in_timezones.assert_called_once_with("12345")
+        assert result["power_zones"] == zones
+
+    def test_power_zones_upstream_error_is_isolated(self, mock_get_client) -> None:
+        mock_get_client.get_activity_power_in_timezones.side_effect = RuntimeError("pz down")
+        result = get_activity_detail(12345, fields=["powerZones"])
+        assert result["power_zones"] == {"error": "pz down"}
+
     def test_optional_sections_isolate_upstream_errors(self, mock_get_client) -> None:
         mock_get_client.get_activity_weather.side_effect = Exception("weather down")
         mock_get_client.get_activity_gear_v2.side_effect = Exception("gear down")

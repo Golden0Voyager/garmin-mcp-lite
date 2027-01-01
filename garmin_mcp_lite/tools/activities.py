@@ -124,8 +124,8 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
     Args:
         activity_id: The Garmin activity ID.
         fields: Optional list of extra data sections to include.
-                Supported values: "splits", "hrZones", "laps", "weather",
-                "gear", "typedSplits".
+                Supported values: "splits", "hrZones", "powerZones", "laps",
+                "weather", "gear", "typedSplits".
                 Omit to return the summary and training-load metrics only.
 
     The summary also carries running power and dynamics straight from
@@ -185,6 +185,11 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
                 result["hr_zones"] = client.get_activity_hr_in_timezones(str(activity_id))
             except Exception as e:
                 result["hr_zones"] = {"error": str(e)}
+        if "powerZones" in requested:
+            try:
+                result["power_zones"] = client.get_activity_power_in_timezones(str(activity_id))
+            except Exception as e:
+                result["power_zones"] = {"error": str(e)}
         if "laps" in requested:
             try:
                 result["laps"] = client.get_activity_laps(str(activity_id))

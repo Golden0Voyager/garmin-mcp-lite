@@ -44,7 +44,10 @@ def _zone_ranges(entry: dict) -> list[dict[str, Any]]:
 def get_zones(
     sport: Literal["running", "cycling", "swimming", "default"] = "running",
 ) -> dict:
-    """Get heart rate zone boundaries and threshold values for one sport.
+    """Get heart rate (and for running, power) zone boundaries and thresholds.
+
+    For `sport="running"`, also returns `power_zones` (`ftp_watts` and Z1+ watt ranges
+    from `get_power_zones_for_sport("running")`) alongside `lactate_threshold`.
 
     Use this to interpret the heart-rate-zone durations returned by
     `garmin_activity_detail` (fields=["hrZones"]), which only contain seconds
@@ -76,15 +79,42 @@ def get_zones(
             "zones": _zone_ranges(entry),
         }
 
+    if sport == "running":
+        try:
+            pz = as_dict(client.get_power_zones_for_sport("running"))
+            ftp = pz.get("functionalThresholdPower")
+            floors: list[tuple[int, float]] = []
+            for i in range(1, 8):
+                fval = pz.get(f"zone{i}Floor")
+                if isinstance(fval, (int, float)) and fval > 0:
+                    floors.append((i, float(fval)))
+            result["power_zones"] = {
+                "ftp_watts": int(ftp) if isinstance(ftp, (int, float)) else None,
+                "zones": [
+                    {
+                        "zone": idx,
+                        "label": _ZONE_LABELS.get(idx, f"zone{idx}"),
+                        "min": int(fval),
+                        "max": (int(floors[pos + 1][1]) - 1) if pos + 1 < len(floors) else None,
+                    }
+                    for pos, (idx, fval) in enumerate(floors)
+                ],
+            }
+        except Exception as e:
+            result["power_zones"] = {"error": str(e)}
+
     if sport in ("running", "default"):
         try:
             lt = client.get_lactate_threshold(latest=True)
             speed_and_hr = lt.get("speed_and_heart_rate") or {}
             power = lt.get("power") or {}
-            speed = speed_and_hr.get("speed")  # m/s
+            # Garmin /latestLactateThreshold reports speed in cm/ms
+            # (1 cm/ms = 10 m/s): live 0.39444334 -> 3.944 m/s -> 4:13/km.
+            speed = speed_and_hr.get("speed")
+            speed_mps = speed * 10 if isinstance(speed, (int, float)) and speed > 0 else None
             result["lactate_threshold"] = {
                 "heart_rate": speed_and_hr.get("heartRate"),
-                "pace_per_km": format_pace(1000 / speed) if isinstance(speed, (int, float)) and speed > 0 else None,
+                "pace_per_km": format_pace(1000 / speed_mps) if speed_mps else None,
                 "running_power_w": power.get("functionalThresholdPower"),
                 "stale": power.get("isStale"),
             }
