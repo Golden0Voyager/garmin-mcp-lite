@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any
 
 from garmin_mcp_lite.client import get_client
-from garmin_mcp_lite.tools._common import schedule_row_fields
+from garmin_mcp_lite.tools._common import as_dict, as_list, schedule_row_fields
 
 
 def _event_day(raw: Any) -> date | None:
@@ -249,6 +249,193 @@ def _publish_workout(
     }
 
 
+def _build_running_steps(
+    *,
+    steady_km: float | None = None,
+    steady_min: float | None = None,
+    pace_min: str | None = None,
+    pace_max: str | None = None,
+    hr_min: int | None = None,
+    hr_max: int | None = None,
+    hr_zone: int | None = None,
+    warmup_km: float | None = None,
+    warmup_min: float | None = None,
+    warmup_pace_min: str | None = None,
+    warmup_pace_max: str | None = None,
+    warmup_hr_min: int | None = None,
+    warmup_hr_max: int | None = None,
+    warmup_hr_zone: int | None = None,
+    intervals: list[dict[str, Any]] | None = None,
+    cooldown_km: float | None = None,
+    cooldown_min: float | None = None,
+    cooldown_pace_min: str | None = None,
+    cooldown_pace_max: str | None = None,
+    cooldown_hr_min: int | None = None,
+    cooldown_hr_max: int | None = None,
+    cooldown_hr_zone: int | None = None,
+) -> list[dict[str, Any]]:
+    """Build running ExecutableStepDTOs (warmup, intervals/steady, cooldown).
+
+    Raises ValueError on a one-sided pace pair before any step is built so the
+    caller can refuse the write before touching Garmin.
+    """
+    pace_pairs = [
+        (pace_min, pace_max),
+        (warmup_pace_min, warmup_pace_max),
+        (cooldown_pace_min, cooldown_pace_max),
+    ] + [(item.get("pace_min"), item.get("pace_max")) for item in intervals or [] if isinstance(item, dict)]
+    if any((low is None) != (high is None) for low, high in pace_pairs):
+        raise ValueError("Pace targets need both pace_min and pace_max (or neither).")
+
+    steps: list[dict[str, Any]] = []
+    order = 1
+
+    if (warmup_km is not None and warmup_km > 0) or (warmup_min is not None and warmup_min > 0):
+        steps.append(
+            _build_step(
+                step_order=order,
+                step_type_key="warmup",
+                distance_km=warmup_km,
+                duration_seconds=float(warmup_min) * 60.0 if warmup_min is not None else None,
+                pace_min=warmup_pace_min,
+                pace_max=warmup_pace_max,
+                hr_min=warmup_hr_min,
+                hr_max=warmup_hr_max,
+                hr_zone=warmup_hr_zone,
+                description="慢跑热身",
+            )
+        )
+        order += 1
+
+    if intervals and isinstance(intervals, list):
+        for item in intervals:
+            if not isinstance(item, dict):
+                continue
+            dist = item.get("distance_km")
+            dur_min = item.get("duration_min")
+            dur_sec = float(dur_min) * 60.0 if dur_min is not None else None
+            has_item_target = any(
+                item.get(k) is not None for k in ("pace_min", "pace_max", "hr_min", "hr_max", "hr_zone")
+            )
+            steps.append(
+                _build_step(
+                    step_order=order,
+                    step_type_key=item.get("step_type", "interval"),
+                    distance_km=float(dist) if dist is not None else None,
+                    duration_seconds=dur_sec,
+                    pace_min=item.get("pace_min") if has_item_target else pace_min,
+                    pace_max=item.get("pace_max") if has_item_target else pace_max,
+                    hr_min=item.get("hr_min") if has_item_target else hr_min,
+                    hr_max=item.get("hr_max") if has_item_target else hr_max,
+                    hr_zone=item.get("hr_zone") if has_item_target else hr_zone,
+                    description=item.get("description", ""),
+                )
+            )
+            order += 1
+    elif (steady_km is not None and steady_km > 0) or (steady_min is not None and steady_min > 0):
+        steps.append(
+            _build_step(
+                step_order=order,
+                step_type_key="interval",
+                distance_km=steady_km,
+                duration_seconds=float(steady_min) * 60.0 if steady_min is not None else None,
+                pace_min=pace_min,
+                pace_max=pace_max,
+                hr_min=hr_min,
+                hr_max=hr_max,
+                hr_zone=hr_zone,
+                description="匀速跑步",
+            )
+        )
+        order += 1
+
+    if (cooldown_km is not None and cooldown_km > 0) or (cooldown_min is not None and cooldown_min > 0):
+        steps.append(
+            _build_step(
+                step_order=order,
+                step_type_key="cooldown",
+                distance_km=cooldown_km,
+                duration_seconds=float(cooldown_min) * 60.0 if cooldown_min is not None else None,
+                pace_min=cooldown_pace_min,
+                pace_max=cooldown_pace_max,
+                hr_min=cooldown_hr_min,
+                hr_max=cooldown_hr_max,
+                hr_zone=cooldown_hr_zone,
+                description="慢跑冷身",
+            )
+        )
+        order += 1
+
+    return steps
+
+
+def _step_params_requested(**params: Any) -> bool:
+    return any(value is not None for value in params.values())
+
+
+def _replace_day(
+    client: Any, day: str
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Unschedule every entry on `day` for `replace=True`, without deleting templates.
+
+    Nothing is unscheduled until every row on the day has a usable
+    `schedule_id`. On a mid-way unschedule failure the already-removed entries
+    are reported in `replaced` so the caller sees the partial calendar change.
+    """
+    try:
+        rows = client.get_scheduled_workouts_by_period(day, day)
+    except Exception as exc:
+        return [], {
+            "error": f"Failed to read existing workouts on {day} before replacing: {exc}",
+            "date": day,
+            "replaced": [],
+        }
+
+    items: list[dict[str, Any]] = []
+    for row in as_list(rows):
+        if not isinstance(row, dict):
+            continue
+        fields = schedule_row_fields(row)
+        items.append(
+            {
+                "schedule_id": fields["schedule_id"],
+                "workout_id": fields["workout_id"],
+                "name": fields["name"],
+                "sport": fields["sport"],
+            }
+        )
+
+    missing = [item for item in items if item["schedule_id"] is None]
+    if missing:
+        return [], {
+            "error": f"Cannot replace workouts on {day}: an existing entry has no schedule_id.",
+            "date": day,
+            "replaced": [],
+            "entries_without_schedule_id": missing,
+            "hint": "Unschedule those entries manually after re-reading with garmin_scheduled_workouts.",
+        }
+
+    done: list[dict[str, Any]] = []
+    for item in items:
+        sid = item["schedule_id"]
+        try:
+            client.unschedule_workout(sid)
+        except Exception as exc:
+            return [], {
+                "error": f"Failed to unschedule workout {sid} on {day}: {exc}",
+                "date": day,
+                "replaced": done,
+                "failed_to_unschedule": item,
+                "hint": (
+                    "Only unscheduling failed partway; templates were not deleted. "
+                    "Re-read with garmin_scheduled_workouts to see what is left, "
+                    "then retry with replace=true."
+                ),
+            }
+        done.append(item)
+    return done, None
+
+
 def schedule_running_workout(
     name: str,
     date: str,
@@ -276,6 +463,7 @@ def schedule_running_workout(
     cooldown_hr_max: int | None = None,
     cooldown_hr_zone: int | None = None,
     workout_id: int | None = None,
+    replace: bool = False,
 ) -> dict[str, Any]:
     """Create a structured running workout and schedule it to Garmin Connect calendar.
 
@@ -309,119 +497,67 @@ def schedule_running_workout(
         cooldown_pace_min: Cooldown faster pace bound (optional).
         cooldown_pace_max: Cooldown slower pace bound (optional).
         cooldown_hr_min: Cooldown lower HR bound in bpm (optional).
-        cooldown_hr_max: Cooldown upper HR bound in bpm (optional).
+        cooldown_hr_max: Cooldown slower pace bound (optional).
         cooldown_hr_zone: Cooldown HR zone 1..5 (optional).
+        workout_id: Reuse an already-uploaded template id instead of uploading a new one.
+        replace: When False (default), an occupied day only reports existing entries in `conflicts`
+                 and still schedules alongside them. When True, unschedule every workout already on
+                 `date` first (removes from calendar, does NOT delete templates from the library) and
+                 report them in `replaced`; aborts before uploading if the day cannot be read or an
+                 existing entry cannot be unscheduled.
     """
-    if workout_id is not None:
-        # A previous run uploaded the template but failed to schedule it.
-        return _schedule_existing(get_client(), int(workout_id), date[:10], name)
-    if not name or not str(name).strip():
-        return {"error": "Workout name must not be blank"}
     if not date or not _event_day(date):
         return {"error": "Invalid date format, expected YYYY-MM-DD"}
+    day_str = date[:10]
 
-    # A one-sided pace would silently degrade to no.target, i.e. a workout that
-    # does not do what was asked. Refuse before anything is built or uploaded.
-    pace_pairs = [
-        (pace_min, pace_max),
-        (warmup_pace_min, warmup_pace_max),
-        (cooldown_pace_min, cooldown_pace_max),
-    ] + [(item.get("pace_min"), item.get("pace_max")) for item in intervals or [] if isinstance(item, dict)]
-    if any((low is None) != (high is None) for low, high in pace_pairs):
-        return {"error": "Pace targets need both pace_min and pace_max (or neither)."}
-
-    steps: list[dict[str, Any]] = []
-    order = 1
-
-    # 1. Warmup
-    if (warmup_km is not None and warmup_km > 0) or (warmup_min is not None and warmup_min > 0):
-        steps.append(
-            _build_step(
-                step_order=order,
-                step_type_key="warmup",
-                distance_km=warmup_km,
-                duration_seconds=float(warmup_min) * 60.0 if warmup_min is not None else None,
-                pace_min=warmup_pace_min,
-                pace_max=warmup_pace_max,
-                hr_min=warmup_hr_min,
-                hr_max=warmup_hr_max,
-                hr_zone=warmup_hr_zone,
-                description="慢跑热身",
-            )
-        )
-        order += 1
-
-    # 2. Intervals or Steady run
-    if intervals and isinstance(intervals, list):
-        for item in intervals:
-            if not isinstance(item, dict):
-                continue
-            dist = item.get("distance_km")
-            dur_min = item.get("duration_min")
-            dur_sec = float(dur_min) * 60.0 if dur_min is not None else None
-            has_item_target = any(
-                item.get(k) is not None for k in ("pace_min", "pace_max", "hr_min", "hr_max", "hr_zone")
-            )
-            p_min = item.get("pace_min") if has_item_target else pace_min
-            p_max = item.get("pace_max") if has_item_target else pace_max
-            h_min = item.get("hr_min") if has_item_target else hr_min
-            h_max = item.get("hr_max") if has_item_target else hr_max
-            h_zone = item.get("hr_zone") if has_item_target else hr_zone
-            desc = item.get("description", "")
-            step_type = item.get("step_type", "interval")
-            steps.append(
-                _build_step(
-                    step_order=order,
-                    step_type_key=step_type,
-                    distance_km=float(dist) if dist is not None else None,
-                    duration_seconds=dur_sec,
-                    pace_min=p_min,
-                    pace_max=p_max,
-                    hr_min=h_min,
-                    hr_max=h_max,
-                    hr_zone=h_zone,
-                    description=desc,
-                )
-            )
-            order += 1
-    elif (steady_km is not None and steady_km > 0) or (steady_min is not None and steady_min > 0):
-        steps.append(
-            _build_step(
-                step_order=order,
-                step_type_key="interval",
-                distance_km=steady_km,
-                duration_seconds=float(steady_min) * 60.0 if steady_min is not None else None,
+    steps: list[dict[str, Any]] | None = None
+    if workout_id is None:
+        if not name or not str(name).strip():
+            return {"error": "Workout name must not be blank"}
+        try:
+            steps = _build_running_steps(
+                steady_km=steady_km,
+                steady_min=steady_min,
                 pace_min=pace_min,
                 pace_max=pace_max,
                 hr_min=hr_min,
                 hr_max=hr_max,
                 hr_zone=hr_zone,
-                description="匀速跑步",
+                warmup_km=warmup_km,
+                warmup_min=warmup_min,
+                warmup_pace_min=warmup_pace_min,
+                warmup_pace_max=warmup_pace_max,
+                warmup_hr_min=warmup_hr_min,
+                warmup_hr_max=warmup_hr_max,
+                warmup_hr_zone=warmup_hr_zone,
+                intervals=intervals,
+                cooldown_km=cooldown_km,
+                cooldown_min=cooldown_min,
+                cooldown_pace_min=cooldown_pace_min,
+                cooldown_pace_max=cooldown_pace_max,
+                cooldown_hr_min=cooldown_hr_min,
+                cooldown_hr_max=cooldown_hr_max,
+                cooldown_hr_zone=cooldown_hr_zone,
             )
-        )
-        order += 1
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if not steps:
+            return {"error": "Workout must contain at least one step (specify steady_km, steady_min, intervals, or warmup/cooldown)"}
 
-    # 3. Cooldown
-    if (cooldown_km is not None and cooldown_km > 0) or (cooldown_min is not None and cooldown_min > 0):
-        steps.append(
-            _build_step(
-                step_order=order,
-                step_type_key="cooldown",
-                distance_km=cooldown_km,
-                duration_seconds=float(cooldown_min) * 60.0 if cooldown_min is not None else None,
-                pace_min=cooldown_pace_min,
-                pace_max=cooldown_pace_max,
-                hr_min=cooldown_hr_min,
-                hr_max=cooldown_hr_max,
-                hr_zone=cooldown_hr_zone,
-                description="慢跑冷身",
-            )
-        )
-        order += 1
+    client = get_client()
+    replaced: list[dict[str, Any]] | None = None
+    if replace:
+        replaced, replace_error = _replace_day(client, day_str)
+        if replace_error is not None:
+            return replace_error
 
-    if not steps:
-        return {"error": "Workout must contain at least one step (specify steady_km, steady_min, intervals, or warmup/cooldown)"}
+    extra = {"replaced": replaced} if replaced is not None else {}
 
+    if workout_id is not None:
+        # A previous run uploaded the template but failed to schedule it.
+        return {**_schedule_existing(client, int(workout_id), day_str, name), **extra}
+
+    assert steps is not None
     workout_payload: dict[str, Any] = {
         "workoutName": str(name).strip(),
         "description": str(description or "").strip(),
@@ -435,11 +571,223 @@ def schedule_running_workout(
         ],
     }
 
+    try:
+        result = _publish_workout(client, workout_payload, name, day_str, len(steps))
+    except Exception as e:
+        result = {"error": f"Failed to schedule workout: {e}"}
+    return {**result, **extra}
+
+
+def _segment_step_count(segments: Any) -> int:
+    return sum(len(as_list(as_dict(seg).get("workoutSteps"))) for seg in as_list(segments))
+
+
+def update_workout(
+    workout_id: int | str,
+    name: str | None = None,
+    description: str | None = None,
+    steady_km: float | None = None,
+    steady_min: float | None = None,
+    pace_min: str | None = None,
+    pace_max: str | None = None,
+    hr_min: int | None = None,
+    hr_max: int | None = None,
+    hr_zone: int | None = None,
+    warmup_km: float | None = None,
+    warmup_min: float | None = None,
+    warmup_pace_min: str | None = None,
+    warmup_pace_max: str | None = None,
+    warmup_hr_min: int | None = None,
+    warmup_hr_max: int | None = None,
+    warmup_hr_zone: int | None = None,
+    intervals: list[dict[str, Any]] | None = None,
+    cooldown_km: float | None = None,
+    cooldown_min: float | None = None,
+    cooldown_pace_min: str | None = None,
+    cooldown_pace_max: str | None = None,
+    cooldown_hr_min: int | None = None,
+    cooldown_hr_max: int | None = None,
+    cooldown_hr_zone: int | None = None,
+) -> dict[str, Any]:
+    """Edit an existing workout template in place, keeping its workout_id and schedule.
+
+    Unlike delete-and-reschedule, this calls Garmin's PUT update on the template:
+    the `workout_id` stays the same and every calendar entry already pointing at
+    it (and its `schedule_id`) stays attached. Changing step parameters rebuilds
+    the workout as a running workout with the same step/pace/HR options as
+    `garmin_schedule_running_workout`.
+
+    Pass `name` and/or `description` without any step parameters to rename or
+    edit the notes while keeping the existing steps and sport untouched. Pass
+    `description=""` to clear the description. The result is read back from
+    Garmin: `verified` is true only when the stored name, description and step
+    count match what was sent.
+
+    Args:
+        workout_id: Template id (`workout_id` from schedule/plan tools, not `schedule_id`).
+            Numeric strings (including JSON-quoted ones) are accepted.
+        name: New workout name (optional, keeps existing when omitted).
+        description: New description (optional; "" clears it, omitted keeps existing).
+        steady_km: Main run distance in km.
+        steady_min: Main run duration in minutes.
+        pace_min: Faster pace bound ('MM:SS' per km); pass with pace_max.
+        pace_max: Slower pace bound ('MM:SS' per km).
+        hr_min: Lower heart-rate target in bpm.
+        hr_max: Upper heart-rate target in bpm.
+        hr_zone: Garmin heart-rate zone 1..5.
+        warmup_km: Warmup distance in km.
+        warmup_min: Warmup duration in minutes.
+        warmup_pace_min: Warmup faster pace bound.
+        warmup_pace_max: Warmup slower pace bound.
+        warmup_hr_min: Warmup lower HR bound in bpm.
+        warmup_hr_max: Warmup upper HR bound in bpm.
+        warmup_hr_zone: Warmup HR zone 1..5.
+        intervals: Optional interval dicts (same keys as garmin_schedule_running_workout).
+        cooldown_km: Cooldown distance in km.
+        cooldown_min: Cooldown duration in minutes.
+        cooldown_pace_min: Cooldown faster pace bound.
+        cooldown_pace_max: Cooldown slower pace bound.
+        cooldown_hr_min: Cooldown lower HR bound in bpm.
+        cooldown_hr_max: Cooldown upper HR bound in bpm.
+        cooldown_hr_zone: Cooldown HR zone 1..5.
+    """
+    wid, id_err = _parse_positive_id(workout_id, "workout_id")
+    if id_err or wid is None:
+        return {"error": id_err}
+
+    steps_requested = _step_params_requested(
+        steady_km=steady_km,
+        steady_min=steady_min,
+        pace_min=pace_min,
+        pace_max=pace_max,
+        hr_min=hr_min,
+        hr_max=hr_max,
+        hr_zone=hr_zone,
+        warmup_km=warmup_km,
+        warmup_min=warmup_min,
+        warmup_pace_min=warmup_pace_min,
+        warmup_pace_max=warmup_pace_max,
+        warmup_hr_min=warmup_hr_min,
+        warmup_hr_max=warmup_hr_max,
+        warmup_hr_zone=warmup_hr_zone,
+        intervals=intervals,
+        cooldown_km=cooldown_km,
+        cooldown_min=cooldown_min,
+        cooldown_pace_min=cooldown_pace_min,
+        cooldown_pace_max=cooldown_pace_max,
+        cooldown_hr_min=cooldown_hr_min,
+        cooldown_hr_max=cooldown_hr_max,
+        cooldown_hr_zone=cooldown_hr_zone,
+    )
+    if name is None and description is None and not steps_requested:
+        return {"error": "Nothing to update: pass name, description, or step parameters."}
+    if name is not None and not str(name).strip():
+        return {"error": "Workout name must not be blank"}
+
+    steps: list[dict[str, Any]] | None = None
+    if steps_requested:
+        try:
+            steps = _build_running_steps(
+                steady_km=steady_km,
+                steady_min=steady_min,
+                pace_min=pace_min,
+                pace_max=pace_max,
+                hr_min=hr_min,
+                hr_max=hr_max,
+                hr_zone=hr_zone,
+                warmup_km=warmup_km,
+                warmup_min=warmup_min,
+                warmup_pace_min=warmup_pace_min,
+                warmup_pace_max=warmup_pace_max,
+                warmup_hr_min=warmup_hr_min,
+                warmup_hr_max=warmup_hr_max,
+                warmup_hr_zone=warmup_hr_zone,
+                intervals=intervals,
+                cooldown_km=cooldown_km,
+                cooldown_min=cooldown_min,
+                cooldown_pace_min=cooldown_pace_min,
+                cooldown_pace_max=cooldown_pace_max,
+                cooldown_hr_min=cooldown_hr_min,
+                cooldown_hr_max=cooldown_hr_max,
+                cooldown_hr_zone=cooldown_hr_zone,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if not steps:
+            return {"error": "Workout must contain at least one step (specify steady_km, steady_min, intervals, or warmup/cooldown)"}
+
     client = get_client()
     try:
-        return _publish_workout(client, workout_payload, name, date[:10], len(steps))
+        existing = as_dict(client.get_workout_by_id(wid))
     except Exception as e:
-        return {"error": f"Failed to schedule workout: {e}"}
+        return {
+            "error": f"Failed to read workout {wid} before updating: {e}",
+            "workout_id": wid,
+            "hint": "workout_id is the template id, not schedule_id; find it with garmin_scheduled_workouts or garmin_training_plan.",
+        }
+
+    resolved_name = str(name).strip() if name is not None else str(existing.get("workoutName") or "")
+    resolved_desc = str(description) if description is not None else str(existing.get("description") or "")
+
+    if steps is not None:
+        sport_type: dict[str, Any] = {"sportTypeId": 1, "sportTypeKey": "running"}
+        segments: list[dict[str, Any]] = [
+            {
+                "segmentOrder": 1,
+                "sportType": dict(sport_type),
+                "workoutSteps": steps,
+            }
+        ]
+        expected_steps = len(steps)
+    else:
+        raw_sport = existing.get("sportType")
+        sport_type = dict(raw_sport) if isinstance(raw_sport, dict) else {"sportTypeId": 1, "sportTypeKey": "running"}
+        segments = [seg for seg in as_list(existing.get("workoutSegments")) if isinstance(seg, dict)]
+        expected_steps = _segment_step_count(segments)
+
+    payload = {
+        "workoutId": wid,
+        "workoutName": resolved_name,
+        "description": resolved_desc,
+        "sportType": sport_type,
+        "workoutSegments": segments,
+    }
+    updated = [field for field, value in (("name", name), ("description", description)) if value is not None]
+    if steps_requested:
+        updated.append("steps")
+
+    try:
+        client.update_workout(wid, payload)
+    except Exception as e:
+        return {"error": f"Failed to update workout {wid}: {e}", "workout_id": wid}
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "workout_id": wid,
+        "name": resolved_name,
+        "steps_count": expected_steps,
+        "updated": updated,
+        "verified": False,
+    }
+    try:
+        stored = as_dict(client.get_workout_by_id(wid))
+    except Exception as e:
+        result["warning"] = f"Update was sent, but read-back failed: {e}"
+        return result
+
+    stored_name = str(stored.get("workoutName") or "")
+    stored_desc = str(stored.get("description") or "")
+    stored_steps = _segment_step_count(stored.get("workoutSegments"))
+    if stored_name == resolved_name and stored_desc == resolved_desc and stored_steps == expected_steps:
+        result["verified"] = True
+    else:
+        result["warning"] = "Update was sent, but read-back values differ from what was sent."
+        result["stored"] = {
+            "name": stored_name,
+            "description": stored_desc,
+            "steps_count": stored_steps,
+        }
+    return result
 
 
 
