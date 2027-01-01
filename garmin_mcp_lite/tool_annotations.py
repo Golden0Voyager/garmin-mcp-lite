@@ -71,6 +71,8 @@ DESTRUCTIVE: frozenset[str] = frozenset(
         "garmin_delete_jetlag_trip",
         "garmin_delete_workout",
         "garmin_update_activity",
+        # Overwrites the template's steps/name in place; the old steps are gone.
+        "garmin_update_workout",
         # It may delete a bridged bare weight after writing the scale's record.
         "garmin_sync_weight",
     }
@@ -90,6 +92,8 @@ IDEMPOTENT: frozenset[str] = frozenset(
         # Setting the same name, description or type twice leaves the field
         # where the first call left it.
         "garmin_update_activity",
+        # Re-sending the same template body leaves the template unchanged.
+        "garmin_update_workout",
     }
 )
 
