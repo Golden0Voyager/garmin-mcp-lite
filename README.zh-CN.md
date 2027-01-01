@@ -433,6 +433,12 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.19
+- 修复：`garmin_zones` 乳酸阈值配速慢 10 倍的问题（`42:15`/km）。Garmin `/latestLactateThreshold` 的 `speed` 单位为 cm/ms（乘 10 得 m/s），现已按真实值返回（实测 4:14/km）。
+- 新增：`garmin_zones` 在 `sport="running"` 下额外返回 `power_zones`（`ftp_watts` 与各功率区间瓦特范围）；`garmin_activity_detail` 的 `fields` 新增 `"powerZones"`（`power_zones` 各区间秒数与下限瓦特）。
+- 新增：`garmin_schedule_running_workout` 与 `garmin_update_workout` 支持跑步功率目标（`target_watts_min`/`target_watts_max`、`target_ftp_pct_min`/`target_ftp_pct_max` 及间歇级 `watts_*`/`ftp_pct_*`）、步频目标（`cadence_min`/`cadence_max` spm）与 `intervals` 内的单层重复组（`{"repeat": N, "steps": [...]}`）。已在真机上传落库验证并清理。
+- 新增：`garmin_reschedule_workout` 原地改期已排课表到新 `date`（PUT），保留 `schedule_id` 与模板；报告目标日 `conflicts` 或配合 `replace=true` 先撤旧，回读新旧日期校验。工具总数 42（29 只读 / 13 写入），已真机验收并自清理。
+
 ### 0.1.18
 - 新增：`garmin_activity_detail` 直接从 `summaryDTO` 透传跑步功率与跑姿动态（不额外请求接口）——`avg_power_watts`、`normalized_power_watts`、`max_power_watts`、`ground_contact_time_ms`（毫秒）、`stride_length_cm` 与 `vertical_oscillation_cm`（厘米）、`vertical_ratio_pct`（%）、`max_cadence`；`cadence` 改为优先读 `averageRunCadence`，修复 955 跑步步频恒为 null 的问题（F-11）。
 - 新增：`garmin_update_workout` 通过 Garmin PUT 原地编辑已有课表模板，保留原 `workout_id` 和日历 `schedule_id`（F-19 跑步侧）。只传名称/备注时保留原步骤与运动类型；传步骤参数则按跑步步骤重建。写后回读并返回 `verified`。
