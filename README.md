@@ -445,6 +445,12 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.18
+- New: `garmin_activity_detail` returns running power and dynamics straight from `summaryDTO` (no extra request) — `avg_power_watts`, `normalized_power_watts`, `max_power_watts`, `ground_contact_time_ms` (ms), `stride_length_cm` and `vertical_oscillation_cm` (cm), `vertical_ratio_pct` (%), `max_cadence` — and `cadence` now reads `averageRunCadence` first so it is no longer null on Forerunner 955 runs (F-11).
+- New: `garmin_update_workout` edits an existing workout template in place via Garmin's PUT, keeping its `workout_id` and calendar `schedule_id` (F-19 running side). Name/description-only edits preserve existing steps and sport; step parameters rebuild running steps. Reads back and reports `verified`.
+- New: `garmin_schedule_running_workout` accepts `replace=true` to unschedule existing entries on the date (never deleting templates) before scheduling, reporting them in `replaced` and aborting before upload if any cannot be removed (F-03). Default behaviour (report `conflicts`, still schedule) is unchanged.
+- Docs: feedback checklist F-06 (`delete_workout` quoted/numeric string ids), F-07 (`garmin_gear` fields/`gear_type`) and F-10 (actionable delete/schedule errors) confirmed already fixed since v0.1.13.
+
 ### 0.1.17
 - New: Jet Lag Adviser tools — `garmin_jetlag_trips` and `garmin_jetlag_status` (read), `garmin_add_jetlag_trip` and `garmin_delete_jetlag_trip` (write). Inputs are validated before calling Garmin (strict dates, local timestamps without a timezone suffix, signed UTC offsets in `-12:00`..`+14:00`), overlapping-date 400s return an actionable hint, and both writes read back `get_jetlag_trips()` to verify the new `tripId` / `flightId`s or the removal.
 - Docs: feedback checklist F-08 marked fixed (`fields=["gear"]`, live-verified on v0.1.16), F-09 marked partially supported (`garmin_health` `days=1..14`).

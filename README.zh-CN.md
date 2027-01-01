@@ -432,6 +432,12 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.18
+- 新增：`garmin_activity_detail` 直接从 `summaryDTO` 透传跑步功率与跑姿动态（不额外请求接口）——`avg_power_watts`、`normalized_power_watts`、`max_power_watts`、`ground_contact_time_ms`（毫秒）、`stride_length_cm` 与 `vertical_oscillation_cm`（厘米）、`vertical_ratio_pct`（%）、`max_cadence`；`cadence` 改为优先读 `averageRunCadence`，修复 955 跑步步频恒为 null 的问题（F-11）。
+- 新增：`garmin_update_workout` 通过 Garmin PUT 原地编辑已有课表模板，保留原 `workout_id` 和日历 `schedule_id`（F-19 跑步侧）。只传名称/备注时保留原步骤与运动类型；传步骤参数则按跑步步骤重建。写后回读并返回 `verified`。
+- 新增：`garmin_schedule_running_workout` 支持 `replace=true`，先撤下当天已有排期（不删除课表模板）再排新，在 `replaced` 返回撤旧明细，若撤旧失败则在上传前中止（F-03）。默认行为（报 `conflicts`、仍并行排入）不变。
+- 文档：核实反馈清单 F-06（`delete_workout` 数字/带引号字符串 id）、F-07（`garmin_gear` 字段与 `gear_type`）与 F-10（删除/排课错误提示）自 v0.1.13 起已修复。
+
 ### 0.1.17
 - 新增：时差顾问工具 —— `garmin_jetlag_trips` 与 `garmin_jetlag_status`（只读）、`garmin_add_jetlag_trip` 与 `garmin_delete_jetlag_trip`（写入）。调用 Garmin 前先做输入校验（严格日期、不带时区后缀的当地挂钟时间、`-12:00`..`+14:00` 的带符号 UTC 偏移）；日期重叠的 400 会返回可操作提示；两个写工具均回读 `get_jetlag_trips()` 校验新 `tripId` / `flightId` 或删除结果。
 - 文档：反馈清单 F-08 标为已修复（`fields=["gear"]`，v0.1.16 实测），F-09 标为部分支持（`garmin_health` 支持 `days=1..14`）。
