@@ -40,6 +40,7 @@ EXPECTED_TOOLS: dict[str, tuple[str, str]] = {
     "garmin_schedule_running_workout": ("workouts", "schedule_running_workout"),
     "garmin_schedule_cycling_workout": ("workouts", "schedule_cycling_workout"),
     "garmin_update_workout": ("workouts", "update_workout"),
+    "garmin_reschedule_workout": ("workouts", "reschedule_workout"),
     "garmin_delete_workout": ("workouts", "delete_workout"),
     "garmin_cycling_power": ("cycling", "get_cycling_power"),
     "garmin_strength_analysis": ("strength", "get_strength_analysis"),
