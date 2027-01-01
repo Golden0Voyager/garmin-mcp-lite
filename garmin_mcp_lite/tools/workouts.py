@@ -49,14 +49,35 @@ def _build_target(
     hr_min: int | None = None,
     hr_max: int | None = None,
     hr_zone: int | None = None,
+    watts_min: float | None = None,
+    watts_max: float | None = None,
+    cadence_min: float | None = None,
+    cadence_max: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Build Garmin targetType and target values (pace.zone, heart.rate.zone, or no.target)."""
+    """Build Garmin targetType and target values (power, pace, HR, cadence or no.target).
+
+    Pair checks run first so a one-sided pace or cadence is refused even when
+    another target type on the same step would take precedence. Precedence when
+    several complete targets are supplied: watts > pace > HR > cadence > HR zone.
+    """
     speed_fast = _pace_to_speed(pace_min)
     speed_slow = _pace_to_speed(pace_max)
     if (speed_fast is None) != (speed_slow is None):
-        # A one-sided pace would otherwise degrade to no.target, which writes a
-        # workout that does not do what was asked.
         raise ValueError("Pace targets need both pace_min and pace_max (or neither).")
+    if (cadence_min is None) != (cadence_max is None):
+        raise ValueError("Cadence targets need both cadence_min and cadence_max (or neither).")
+
+    power_target = {"workoutTargetTypeId": 2, "workoutTargetTypeKey": "power.zone", "displayOrder": 2}
+    if watts_min is not None and watts_max is not None:
+        w_low, w_high = min(float(watts_min), float(watts_max)), max(float(watts_min), float(watts_max))
+        return (power_target, {"targetValueOne": w_low, "targetValueTwo": w_high})
+    if watts_min is not None:
+        base = float(watts_min)
+        return (power_target, {"targetValueOne": round(base * 0.95, 1), "targetValueTwo": round(base * 1.05, 1)})
+    if watts_max is not None:
+        base = float(watts_max)
+        return (power_target, {"targetValueOne": round(base * 0.95, 1), "targetValueTwo": round(base * 1.05, 1)})
+
     if speed_fast is not None and speed_slow is not None:
         return (
             {"workoutTargetTypeId": 6, "workoutTargetTypeKey": "pace.zone", "displayOrder": 6},
@@ -68,6 +89,15 @@ def _build_target(
         return (
             {"workoutTargetTypeId": 4, "workoutTargetTypeKey": "heart.rate.zone", "displayOrder": 4},
             {"targetValueOne": bounds[0], "targetValueTwo": bounds[1]},
+        )
+
+    if cadence_min is not None and cadence_max is not None:
+        return (
+            {"workoutTargetTypeId": 3, "workoutTargetTypeKey": "cadence", "displayOrder": 3},
+            {
+                "targetValueOne": float(min(cadence_min, cadence_max)),
+                "targetValueTwo": float(max(cadence_min, cadence_max)),
+            },
         )
 
     if hr_zone is not None and 1 <= int(hr_zone) <= 5:
@@ -90,6 +120,10 @@ def _build_step(
     hr_max: int | None = None,
     hr_zone: int | None = None,
     description: str = "",
+    watts_min: float | None = None,
+    watts_max: float | None = None,
+    cadence_min: float | None = None,
+    cadence_max: float | None = None,
 ) -> dict[str, Any]:
     """Build a single ExecutableStepDTO for Garmin workout."""
     step_type_ids = {
@@ -144,6 +178,10 @@ def _build_step(
         hr_min=hr_min,
         hr_max=hr_max,
         hr_zone=hr_zone,
+        watts_min=watts_min,
+        watts_max=watts_max,
+        cadence_min=cadence_min,
+        cadence_max=cadence_max,
     )
     step["targetType"] = target_type
     step.update(target_values)
@@ -249,6 +287,157 @@ def _publish_workout(
     }
 
 
+_ITEM_TARGET_KEYS = (
+    "pace_min", "pace_max", "hr_min", "hr_max", "hr_zone",
+    "watts_min", "watts_max", "ftp_pct_min", "ftp_pct_max",
+    "cadence_min", "cadence_max",
+)
+
+
+def _interval_specs(intervals: Any) -> list[dict[str, Any]]:
+    """All interval item dicts plus any one-level repeat-group child dicts."""
+    specs: list[dict[str, Any]] = []
+    for item in as_list(intervals):
+        if not isinstance(item, dict):
+            continue
+        specs.append(item)
+        if isinstance(item.get("steps"), list):
+            specs.extend(c for c in item["steps"] if isinstance(c, dict))
+    return specs
+
+
+def _resolve_running_ftp(
+    client: Any,
+    ftp_pct_min: float | None,
+    ftp_pct_max: float | None,
+    intervals: Any,
+) -> tuple[float | None, dict[str, Any] | None]:
+    """Look up running threshold power once, only when an FTP% target needs it."""
+    needs_ftp = ftp_pct_min is not None or ftp_pct_max is not None or any(
+        s.get("ftp_pct_min") is not None or s.get("ftp_pct_max") is not None
+        for s in _interval_specs(intervals)
+    )
+    if not needs_ftp:
+        return None, None
+    try:
+        pz = as_dict(client.get_power_zones_for_sport("running"))
+        ftp = pz.get("functionalThresholdPower")
+    except Exception as exc:
+        return None, {"error": f"Failed to read running threshold power for FTP% targets: {exc}"}
+    if isinstance(ftp, (int, float)) and not isinstance(ftp, bool) and ftp > 0:
+        return float(ftp), None
+    return None, {
+        "error": (
+            "A threshold-power percentage target needs your running threshold power, "
+            "and Garmin did not return it. Pass target_watts_min/target_watts_max instead."
+        )
+    }
+
+
+def _step_power_bounds(
+    watts_min: float | None,
+    watts_max: float | None,
+    ftp_pct_min: float | None,
+    ftp_pct_max: float | None,
+    running_ftp: float | None,
+) -> tuple[float | None, float | None]:
+    """Convert optional threshold-power percentages into watts bounds."""
+    if watts_min is None and watts_max is None and (ftp_pct_min is not None or ftp_pct_max is not None):
+        if not running_ftp:
+            raise ValueError(
+                "A threshold-power percentage target needs your running threshold power. "
+                "Pass target_watts_min/target_watts_max instead."
+            )
+        watts_min = round(running_ftp * float(ftp_pct_min) / 100.0, 1) if ftp_pct_min is not None else None
+        watts_max = round(running_ftp * float(ftp_pct_max) / 100.0, 1) if ftp_pct_max is not None else None
+    return watts_min, watts_max
+
+
+def _interval_step(
+    step_order: int,
+    item: dict[str, Any],
+    defaults: dict[str, Any],
+    top_watts: tuple[float | None, float | None],
+    running_ftp: float | None,
+) -> dict[str, Any]:
+    """Build one interval ExecutableStepDTO, falling back to top-level targets."""
+    has_item_target = any(item.get(k) is not None for k in _ITEM_TARGET_KEYS)
+    dist = item.get("distance_km")
+    dur_min = item.get("duration_min")
+    if has_item_target:
+        w_min, w_max = _step_power_bounds(
+            item.get("watts_min"), item.get("watts_max"),
+            item.get("ftp_pct_min"), item.get("ftp_pct_max"), running_ftp,
+        )
+        pace_min_v, pace_max_v = item.get("pace_min"), item.get("pace_max")
+        hr_min_v, hr_max_v = item.get("hr_min"), item.get("hr_max")
+        hr_zone_v, cad_min_v, cad_max_v = (
+            item.get("hr_zone"), item.get("cadence_min"), item.get("cadence_max"),
+        )
+    else:
+        w_min, w_max = top_watts
+        pace_min_v, pace_max_v = defaults["pace_min"], defaults["pace_max"]
+        hr_min_v, hr_max_v = defaults["hr_min"], defaults["hr_max"]
+        hr_zone_v, cad_min_v, cad_max_v = defaults["hr_zone"], defaults["cadence_min"], defaults["cadence_max"]
+    return _build_step(
+        step_order=step_order,
+        step_type_key=item.get("step_type", "interval"),
+        distance_km=float(dist) if dist is not None else None,
+        duration_seconds=float(dur_min) * 60.0 if dur_min is not None else None,
+        pace_min=pace_min_v,
+        pace_max=pace_max_v,
+        hr_min=hr_min_v,
+        hr_max=hr_max_v,
+        hr_zone=hr_zone_v,
+        watts_min=w_min,
+        watts_max=w_max,
+        cadence_min=cad_min_v,
+        cadence_max=cad_max_v,
+        description=item.get("description", ""),
+    )
+
+
+def _build_repeat_group(
+    step_order: int,
+    item: dict[str, Any],
+    defaults: dict[str, Any],
+    top_watts: tuple[float | None, float | None],
+    running_ftp: float | None,
+) -> dict[str, Any]:
+    """Build a Garmin RepeatGroupDTO matching garminconnect.workout.create_repeat_group."""
+    iterations = item.get("repeat")
+    if isinstance(iterations, bool) or not isinstance(iterations, int) or iterations < 1:
+        raise ValueError("Repeat group 'repeat' must be a positive integer.")
+    raw_steps = item.get("steps")
+    if (
+        not isinstance(raw_steps, list)
+        or not raw_steps
+        or not all(isinstance(c, dict) for c in raw_steps)
+    ):
+        raise ValueError("Repeat group 'steps' must be a non-empty list of step dicts.")
+    if any("repeat" in c for c in raw_steps):
+        raise ValueError("Nested repeat groups are not supported; flatten inner repeats.")
+    children = [
+        _interval_step(idx, child, defaults, top_watts, running_ftp)
+        for idx, child in enumerate(raw_steps, start=1)
+    ]
+    return {
+        "type": "RepeatGroupDTO",
+        "stepOrder": step_order,
+        "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6},
+        "numberOfIterations": iterations,
+        "workoutSteps": children,
+        "endCondition": {
+            "conditionTypeId": 7,
+            "conditionTypeKey": "iterations",
+            "displayOrder": 7,
+            "displayable": False,
+        },
+        "endConditionValue": float(iterations),
+        "smartRepeat": False,
+    }
+
+
 def _build_running_steps(
     *,
     steady_km: float | None = None,
@@ -273,19 +462,47 @@ def _build_running_steps(
     cooldown_hr_min: int | None = None,
     cooldown_hr_max: int | None = None,
     cooldown_hr_zone: int | None = None,
+    target_watts_min: float | None = None,
+    target_watts_max: float | None = None,
+    target_ftp_pct_min: float | None = None,
+    target_ftp_pct_max: float | None = None,
+    cadence_min: float | None = None,
+    cadence_max: float | None = None,
+    running_ftp: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Build running ExecutableStepDTOs (warmup, intervals/steady, cooldown).
+    """Build running step/repeat-group DTOs (warmup, intervals/steady, cooldown).
 
-    Raises ValueError on a one-sided pace pair before any step is built so the
-    caller can refuse the write before touching Garmin.
+    Validates pair constraints before building any step and raises ValueError on
+    invalid repeat groups so callers can refuse before uploading to Garmin.
+    `intervals` accepts plain step dicts or {"repeat": N, "steps": [...]} blocks.
     """
+    specs = _interval_specs(intervals)
     pace_pairs = [
         (pace_min, pace_max),
         (warmup_pace_min, warmup_pace_max),
         (cooldown_pace_min, cooldown_pace_max),
-    ] + [(item.get("pace_min"), item.get("pace_max")) for item in intervals or [] if isinstance(item, dict)]
+    ] + [(s.get("pace_min"), s.get("pace_max")) for s in specs]
     if any((low is None) != (high is None) for low, high in pace_pairs):
         raise ValueError("Pace targets need both pace_min and pace_max (or neither).")
+    cadence_pairs = [(cadence_min, cadence_max)] + [
+        (s.get("cadence_min"), s.get("cadence_max")) for s in specs
+    ]
+    if any((low is None) != (high is None) for low, high in cadence_pairs):
+        raise ValueError("Cadence targets need both cadence_min and cadence_max (or neither).")
+
+    top_w_min, top_w_max = _step_power_bounds(
+        target_watts_min, target_watts_max, target_ftp_pct_min, target_ftp_pct_max, running_ftp
+    )
+    target_defaults = {
+        "pace_min": pace_min,
+        "pace_max": pace_max,
+        "hr_min": hr_min,
+        "hr_max": hr_max,
+        "hr_zone": hr_zone,
+        "cadence_min": cadence_min,
+        "cadence_max": cadence_max,
+    }
+    top_watts = (top_w_min, top_w_max)
 
     steps: list[dict[str, Any]] = []
     order = 1
@@ -311,26 +528,10 @@ def _build_running_steps(
         for item in intervals:
             if not isinstance(item, dict):
                 continue
-            dist = item.get("distance_km")
-            dur_min = item.get("duration_min")
-            dur_sec = float(dur_min) * 60.0 if dur_min is not None else None
-            has_item_target = any(
-                item.get(k) is not None for k in ("pace_min", "pace_max", "hr_min", "hr_max", "hr_zone")
-            )
-            steps.append(
-                _build_step(
-                    step_order=order,
-                    step_type_key=item.get("step_type", "interval"),
-                    distance_km=float(dist) if dist is not None else None,
-                    duration_seconds=dur_sec,
-                    pace_min=item.get("pace_min") if has_item_target else pace_min,
-                    pace_max=item.get("pace_max") if has_item_target else pace_max,
-                    hr_min=item.get("hr_min") if has_item_target else hr_min,
-                    hr_max=item.get("hr_max") if has_item_target else hr_max,
-                    hr_zone=item.get("hr_zone") if has_item_target else hr_zone,
-                    description=item.get("description", ""),
-                )
-            )
+            if "repeat" in item:
+                steps.append(_build_repeat_group(order, item, target_defaults, top_watts, running_ftp))
+            else:
+                steps.append(_interval_step(order, item, target_defaults, top_watts, running_ftp))
             order += 1
     elif (steady_km is not None and steady_km > 0) or (steady_min is not None and steady_min > 0):
         steps.append(
@@ -344,6 +545,10 @@ def _build_running_steps(
                 hr_min=hr_min,
                 hr_max=hr_max,
                 hr_zone=hr_zone,
+                watts_min=top_w_min,
+                watts_max=top_w_max,
+                cadence_min=cadence_min,
+                cadence_max=cadence_max,
                 description="匀速跑步",
             )
         )
@@ -462,6 +667,12 @@ def schedule_running_workout(
     cooldown_hr_min: int | None = None,
     cooldown_hr_max: int | None = None,
     cooldown_hr_zone: int | None = None,
+    target_watts_min: float | None = None,
+    target_watts_max: float | None = None,
+    target_ftp_pct_min: float | None = None,
+    target_ftp_pct_max: float | None = None,
+    cadence_min: float | None = None,
+    cadence_max: float | None = None,
     workout_id: int | None = None,
     replace: bool = False,
 ) -> dict[str, Any]:
@@ -489,9 +700,10 @@ def schedule_running_workout(
         warmup_hr_min: Warmup lower HR bound in bpm (optional).
         warmup_hr_max: Warmup upper HR bound in bpm (optional).
         warmup_hr_zone: Warmup HR zone 1..5 (optional).
-        intervals: List of interval dicts, each with keys like:
-                   {'distance_km': 6.0, 'pace_min': '4:28', 'pace_max': '4:32', 'description': 'MP'}
-                   or {'duration_min': 30.0, 'hr_max': 128, 'step_type': 'recovery'}.
+        intervals: List of interval dicts ({'distance_km': 6.0, 'pace_min': '4:28', 'pace_max': '4:32'})
+                   or repeat blocks {'repeat': 8, 'steps': [...]} (one level, no nested repeats).
+                   Per-item target keys: pace_min/pace_max, hr_min/hr_max/hr_zone,
+                   watts_min/watts_max, ftp_pct_min/ftp_pct_max, cadence_min/cadence_max.
         cooldown_km: Cooldown distance in km (optional).
         cooldown_min: Cooldown duration in minutes (optional).
         cooldown_pace_min: Cooldown faster pace bound (optional).
@@ -500,6 +712,11 @@ def schedule_running_workout(
         cooldown_hr_max: Cooldown slower pace bound (optional).
         cooldown_hr_zone: Cooldown HR zone 1..5 (optional).
         workout_id: Reuse an already-uploaded template id instead of uploading a new one.
+        target_watts_min / target_watts_max: Running power target in watts for the steady run
+                 (and inherited by intervals without their own target). A single bound uses a ±5% band.
+        target_ftp_pct_min / target_ftp_pct_max: Percent of running threshold power (from
+                 get_power_zones_for_sport("running")) converted to watts before upload.
+        cadence_min / cadence_max: Cadence target in steps/min (pass both together).
         replace: When False (default), an occupied day only reports existing entries in `conflicts`
                  and still schedules alongside them. When True, unschedule every workout already on
                  `date` first (removes from calendar, does NOT delete templates from the library) and
@@ -509,11 +726,17 @@ def schedule_running_workout(
     if not date or not _event_day(date):
         return {"error": "Invalid date format, expected YYYY-MM-DD"}
     day_str = date[:10]
+    client = get_client()
 
     steps: list[dict[str, Any]] | None = None
     if workout_id is None:
         if not name or not str(name).strip():
             return {"error": "Workout name must not be blank"}
+        running_ftp, ftp_error = _resolve_running_ftp(
+            client, target_ftp_pct_min, target_ftp_pct_max, intervals
+        )
+        if ftp_error is not None:
+            return ftp_error
         try:
             steps = _build_running_steps(
                 steady_km=steady_km,
@@ -538,13 +761,19 @@ def schedule_running_workout(
                 cooldown_hr_min=cooldown_hr_min,
                 cooldown_hr_max=cooldown_hr_max,
                 cooldown_hr_zone=cooldown_hr_zone,
+                target_watts_min=target_watts_min,
+                target_watts_max=target_watts_max,
+                target_ftp_pct_min=target_ftp_pct_min,
+                target_ftp_pct_max=target_ftp_pct_max,
+                cadence_min=cadence_min,
+                cadence_max=cadence_max,
+                running_ftp=running_ftp,
             )
         except ValueError as exc:
             return {"error": str(exc)}
         if not steps:
             return {"error": "Workout must contain at least one step (specify steady_km, steady_min, intervals, or warmup/cooldown)"}
 
-    client = get_client()
     replaced: list[dict[str, Any]] | None = None
     if replace:
         replaced, replace_error = _replace_day(client, day_str)
@@ -608,6 +837,12 @@ def update_workout(
     cooldown_hr_min: int | None = None,
     cooldown_hr_max: int | None = None,
     cooldown_hr_zone: int | None = None,
+    target_watts_min: float | None = None,
+    target_watts_max: float | None = None,
+    target_ftp_pct_min: float | None = None,
+    target_ftp_pct_max: float | None = None,
+    cadence_min: float | None = None,
+    cadence_max: float | None = None,
 ) -> dict[str, Any]:
     """Edit an existing workout template in place, keeping its workout_id and schedule.
 
@@ -642,7 +877,10 @@ def update_workout(
         warmup_hr_min: Warmup lower HR bound in bpm.
         warmup_hr_max: Warmup upper HR bound in bpm.
         warmup_hr_zone: Warmup HR zone 1..5.
-        intervals: Optional interval dicts (same keys as garmin_schedule_running_workout).
+        intervals: Optional interval or {'repeat': N, 'steps': [...]} dicts (same keys as garmin_schedule_running_workout).
+        target_watts_min / target_watts_max: Running power target in watts (±5% band if only one bound).
+        target_ftp_pct_min / target_ftp_pct_max: Percent of running threshold power.
+        cadence_min / cadence_max: Cadence target in spm (pass both together).
         cooldown_km: Cooldown distance in km.
         cooldown_min: Cooldown duration in minutes.
         cooldown_pace_min: Cooldown faster pace bound.
@@ -678,14 +916,26 @@ def update_workout(
         cooldown_hr_min=cooldown_hr_min,
         cooldown_hr_max=cooldown_hr_max,
         cooldown_hr_zone=cooldown_hr_zone,
+        target_watts_min=target_watts_min,
+        target_watts_max=target_watts_max,
+        target_ftp_pct_min=target_ftp_pct_min,
+        target_ftp_pct_max=target_ftp_pct_max,
+        cadence_min=cadence_min,
+        cadence_max=cadence_max,
     )
     if name is None and description is None and not steps_requested:
         return {"error": "Nothing to update: pass name, description, or step parameters."}
     if name is not None and not str(name).strip():
         return {"error": "Workout name must not be blank"}
 
+    client = get_client()
     steps: list[dict[str, Any]] | None = None
     if steps_requested:
+        running_ftp, ftp_error = _resolve_running_ftp(
+            client, target_ftp_pct_min, target_ftp_pct_max, intervals
+        )
+        if ftp_error is not None:
+            return ftp_error
         try:
             steps = _build_running_steps(
                 steady_km=steady_km,
@@ -710,13 +960,19 @@ def update_workout(
                 cooldown_hr_min=cooldown_hr_min,
                 cooldown_hr_max=cooldown_hr_max,
                 cooldown_hr_zone=cooldown_hr_zone,
+                target_watts_min=target_watts_min,
+                target_watts_max=target_watts_max,
+                target_ftp_pct_min=target_ftp_pct_min,
+                target_ftp_pct_max=target_ftp_pct_max,
+                cadence_min=cadence_min,
+                cadence_max=cadence_max,
+                running_ftp=running_ftp,
             )
         except ValueError as exc:
             return {"error": str(exc)}
         if not steps:
             return {"error": "Workout must contain at least one step (specify steady_km, steady_min, intervals, or warmup/cooldown)"}
 
-    client = get_client()
     try:
         existing = as_dict(client.get_workout_by_id(wid))
     except Exception as e:
@@ -1123,3 +1379,138 @@ def schedule_cycling_workout(
         return _publish_workout(client, workout_payload, name, date[:10], len(steps))
     except Exception as e:
         return {"error": f"Failed to schedule cycling workout: {e}"}
+
+
+def reschedule_workout(
+    schedule_id: int | str,
+    date: str,
+    replace: bool = False,
+) -> dict[str, Any]:
+    """Move an already-scheduled workout to another date, keeping its schedule_id.
+
+    Unlike unschedule + schedule (or `replace=true` on the schedule tool), the
+    calendar schedule row itself is updated via Garmin's PUT, so `schedule_id`
+    and the linked template stay the same. Defaults to reporting any sessions
+    already on the target date in `conflicts` and moving alongside them; with
+    `replace=True`, target-day conflicts are unscheduled first (templates are
+    not deleted) and listed in `replaced`. Reads back both the new and old date
+    to set `verified`.
+
+    Args:
+        schedule_id: The `workoutScheduleId` of the scheduled entry to move
+            (from garmin_scheduled_workouts / schedule responses, not workout_id).
+        date: New calendar date in YYYY-MM-DD format.
+        replace: Unschedule existing workouts already on the target date first.
+    """
+    sid, err = _parse_positive_id(schedule_id, "schedule_id")
+    if err or sid is None:
+        return {"error": err}
+    if not date or not _event_day(date):
+        return {"error": "Invalid date format, expected YYYY-MM-DD"}
+    day = date[:10]
+
+    client = get_client()
+    try:
+        current = as_dict(client.get_scheduled_workout_by_id(sid))
+    except Exception as e:
+        return {
+            "error": f"Failed to read scheduled workout {sid}: {e}",
+            "schedule_id": sid,
+            "hint": "schedule_id is workoutScheduleId; find it with garmin_scheduled_workouts.",
+        }
+
+    old_day = str(current.get("calendarDate") or "")[:10]
+    wid = as_dict(current.get("workout")).get("workoutId")
+    if old_day == day:
+        return {
+            "ok": True,
+            "schedule_id": sid,
+            "workout_id": wid,
+            "from_date": old_day,
+            "date": day,
+            "verified": True,
+            "unchanged": True,
+        }
+
+    raw_conflicts = _conflicts_on(client, day, skip_workout_id=None)
+    if raw_conflicts is None:
+        return {
+            "error": f"Could not read existing workouts on target date {day} before moving.",
+            "schedule_id": sid,
+            "date": day,
+            "replaced": [],
+        }
+    conflicts = [c for c in raw_conflicts if c.get("schedule_id") != sid]
+
+    replaced: list[dict[str, Any]] = []
+    if replace and conflicts:
+        missing = [c for c in conflicts if c.get("schedule_id") is None]
+        if missing:
+            return {
+                "error": f"Cannot replace workouts on {day}: an entry has no schedule_id.",
+                "schedule_id": sid,
+                "date": day,
+                "replaced": [],
+            }
+        for item in conflicts:
+            try:
+                client.unschedule_workout(item["schedule_id"])
+            except Exception as e:
+                return {
+                    "error": f"Failed to unschedule workout {item['schedule_id']} on {day}: {e}",
+                    "schedule_id": sid,
+                    "date": day,
+                    "replaced": replaced,
+                    "hint": "Target-day cleanup failed partway; the workout has NOT been moved. Re-read with garmin_scheduled_workouts.",
+                }
+            replaced.append(item)
+
+    try:
+        client.reschedule_workout(sid, day)
+    except Exception as e:
+        return {
+            "error": f"Failed to move schedule {sid} to {day}: {e}",
+            "schedule_id": sid,
+            "date": day,
+            "replaced": replaced,
+        }
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "schedule_id": sid,
+        "workout_id": wid,
+        "from_date": old_day or None,
+        "date": day,
+        "verified": False,
+    }
+    if replace:
+        result["replaced"] = replaced
+
+    try:
+        new_rows = client.get_scheduled_workouts_by_period(day, day)
+        old_rows = client.get_scheduled_workouts_by_period(old_day, old_day) if old_day else []
+    except Exception as e:
+        result["warning"] = f"Move was sent, but read-back failed: {e}"
+        return result
+
+    on_new = any(
+        isinstance(r, dict) and schedule_row_fields(r)["schedule_id"] == sid for r in new_rows or []
+    )
+    on_old = any(
+        isinstance(r, dict) and schedule_row_fields(r)["schedule_id"] == sid for r in old_rows or []
+    )
+    remaining_conflicts: list[dict[str, Any]] = []
+    for r in new_rows or []:
+        if not isinstance(r, dict):
+            continue
+        f = schedule_row_fields(r)
+        if f["schedule_id"] != sid:
+            remaining_conflicts.append(
+                {"schedule_id": f["schedule_id"], "workout_id": f["workout_id"], "name": f["name"], "sport": f["sport"]}
+            )
+    result["conflicts"] = remaining_conflicts
+    if on_new and not on_old:
+        result["verified"] = True
+    else:
+        result["warning"] = "Move was sent, but read-back did not find it cleanly on the target date."
+    return result
