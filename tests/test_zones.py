@@ -118,3 +118,49 @@ class TestZonesPartialConfig:
             {"zone": 1, "label": "recovery", "min": 120, "max": 139},
             {"zone": 2, "label": "aerobic", "min": 140, "max": None},
         ]
+
+
+class TestRunningPowerAndThresholdPace:
+    def test_lactate_threshold_speed_is_cm_per_ms_converted_to_pace(self, mock_get_client: MagicMock) -> None:
+        # Live 2027-01-01 payload: speed 0.39444334 cm/ms == 3.944 m/s == 253.52s -> 4:14/km.
+        mock_get_client.get_lactate_threshold.return_value = {
+            "speed_and_heart_rate": {"speed": 0.39444334, "heartRate": 167},
+            "power": {"functionalThresholdPower": 399, "isStale": False},
+        }
+        lt = get_zones("running")["lactate_threshold"]
+        assert lt["pace_per_km"] == "04:14"
+        assert lt["heart_rate"] == 167
+
+    def test_power_zones_return_watt_ranges_without_zero_floors(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.return_value = {
+            "sport": "RUNNING",
+            "functionalThresholdPower": 399.0,
+            "zone1Floor": 259.0,
+            "zone2Floor": 319.0,
+            "zone3Floor": 360.0,
+            "zone4Floor": 399.0,
+            "zone5Floor": 459.0,
+            "zone6Floor": 0.0,
+            "zone7Floor": 0.0,
+        }
+        pz = get_zones("running")["power_zones"]
+        mock_get_client.get_power_zones_for_sport.assert_called_once_with("running")
+        assert pz["ftp_watts"] == 399
+        assert pz["zones"] == [
+            {"zone": 1, "label": "recovery", "min": 259, "max": 318},
+            {"zone": 2, "label": "aerobic", "min": 319, "max": 359},
+            {"zone": 3, "label": "tempo", "min": 360, "max": 398},
+            {"zone": 4, "label": "threshold", "min": 399, "max": 458},
+            {"zone": 5, "label": "anaerobic", "min": 459, "max": None},
+        ]
+
+    def test_power_zones_failure_does_not_break_running_zones(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_power_zones_for_sport.side_effect = RuntimeError("p down")
+        result = get_zones("running")
+        assert result["hr_zones"]["zones"]
+        assert result["power_zones"]["error"] == "p down"
+
+    def test_power_zones_not_requested_for_cycling_or_default(self, mock_get_client: MagicMock) -> None:
+        assert "power_zones" not in get_zones("cycling")
+        assert "power_zones" not in get_zones("default")
+        mock_get_client.get_power_zones_for_sport.assert_not_called()
