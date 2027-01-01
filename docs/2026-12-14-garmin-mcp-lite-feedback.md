@@ -5,7 +5,9 @@
 > **范围声明**：本文**只收录工具侧缺陷与接口设计问题**。手表未及时同步导致的晨间空值（sleep/HRV 为 null、Activities 计数 0、Readiness 滞后一天）属于使用时序问题，已按要求排除，不列入。
 > **结论先行**：读数据通路（`activities` / `activity_detail` / `health` / `training_status`）基本可靠，硬错误率极低；问题集中在**写排课通路的 id 语义**与 `training_plan` 的单条截断。
 >
-> **修复状态（2026-12-14 复核 v0.1.14 / `eadc7ce`；2026-12-28 复核 v0.1.16 补充 F-08 / F-09）**：**F-01、F-02、F-04、F-05、F-08 已修复并实测通过**；**F-09 部分支持**（`garmin_health` 支持 `days=1..14` 窗口，任意起止日期范围仍未支持）；F-03、F-06、F-07、F-10 仍待处理。复核方式为 reconnect 服务后按下列验收标准逐项实调。原始记录保留在下方各条内，已修复条目追加"修复证据"，便于对照修复前后行为。
+> **修复状态（2026-12-14 复核 v0.1.14；2026-12-28 复核 v0.1.16 补 F-08 / F-09；2027-01-01 复核 v0.1.18 / PR #60）**：**F-01 ~ F-08、F-10、F-11 已修复**（其中 F-03/F-11 于 0.1.18 闭环；F-06/F-07/F-10 经代码与测试核实自 v0.1.13 起已修复）；**F-09 部分支持**（`garmin_health` 支持 `days=1..14` 窗口，任意起止日期范围仍未支持）。F-03 的 `replace=true` 与 `garmin_update_workout` 已于 2027-01-01 在空闲日期 `2027-03-15` 完成**真机写验收并自清理无残留**（见 F-03 证据）。原始记录保留在下方各条内，已修复条目追加"修复证据"，便于对照修复前后行为。
+>
+> **能力缺口（2027-01-01 基于 v0.1.17 的 40 个工具追加 F-11 ~ F-24；最新状态见下方总览表）**：主表 Forerunner 955（deviceId `3466727136`）支持、但当时 40 个 MCP 工具未暴露的 Garmin Connect 数据/写能力，详见文末「能力缺口」章节。与 F-01 ~ F-10（既有工具缺陷）不同，它们是**新增功能候选**（F-11 已在 0.1.18 接入、F-19 部分支持）。
 
 ---
 
@@ -35,7 +37,9 @@
 - **修复建议**：响应增加 `workouts` 数组返回当天全部条目（保留首条字段兼容）；或将 `feat-tools-schedule-goals` worktree 中已有的 `list_scheduled_workouts` 提升为主分支工具。
 - **验收**：同日两堂时两个工具都能列出全部条目含各自的 `workoutScheduleId`。
 
-## F-03【P1】往已占用日期 `schedule` 只新增并行条目，无冲突提示
+## F-03【P1】往已占用日期 `schedule` 只新增并行条目，无冲突提示 —— ✅ 已修复（v0.1.13 conflicts + v0.1.18 `replace=true`）
+
+> **修复证据（2027-01-01，PR #60）**：v0.1.13 起响应已返回 `conflicts`（既有条目 `schedule_id` / `workout_id` / `name` / `sport`），因此旧标注「无提示」已不准确（原状态为部分支持）。v0.1.18 起 `garmin_schedule_running_workout` 新增 `replace=true`：先撤下当天全部已有排期（只撤日历、**不删课表模板**）再排新，撤旧明细在 `replaced` 返回；当天读取失败、任一条目缺 `schedule_id` 或撤旧中途失败都会**在上传新模板前中止**（已撤部分也会在 `replaced` 报告并附 `hint`）。单测覆盖调用顺序、部分撤旧、复用模板与失败回执；**2027-01-01 真机写验收**：在空闲日 `2027-03-15` 先排 A（5K，`schedule_id=1890589861`），再 `replace=true` 排 B（6K）→ `replaced` 精确包含 A，回读当天仅剩 B（`schedule_id=1890589886`，无并行重复）；随后对 B 执行 `garmin_update_workout` 改为 7K 配速 5:00–5:30 → `verified=true`、B 的 `schedule_id` 保持 `1890589886` 不变、步骤距离落库为 `7000.0`，仅改备注亦保留步骤；测试结束已撤排并删除两个测试模板，当天恢复 0 条、原有 100 个模板零丢失。附带观察：Garmin `get_workout_by_id` 返回的 `endCondition.conditionTypeKey` 会误标为 `lap.button`（`conditionTypeId=1` 才是真实类型 distance），既有老课亦如此，属接口标签错配。
 
 - **模块**：`garmin_mcp_lite/tools/workouts.py::schedule_running_workout`
 - **现象**：目标日期已有排课时，新建不替换、不报错、不提示，静默产生第二条并行条目（2026-12-14 的 12.15、12.16 各多一条）。
@@ -71,14 +75,18 @@
 - **修复建议**：在工具层文档中明确标注 byPeriod id 不可跨调用复用；删除/移动应基于同一次查询结果。是否 Garmin 接口本身如此需向上游核实。
 - **验收**：文档声明约束；或工具内部封装"查-改"同源操作，避免用户跨调用拼 id。
 
-## F-06【P2】`delete_workout` 参数类型陷阱：数字字符串被拒
+## F-06【P2】`delete_workout` 参数类型陷阱：数字字符串被拒 —— ✅ 已修复（v0.1.13 起，2027-01-01 核实）
+
+> **核实证据（2027-01-01）**：`workouts.py::_parse_positive_id` 自 `v0.1.13` 起执行 `int(str(raw).strip().strip("\"'"))`，数字字符串与 JSON 引号字符串均可转 `int`；已有单测 `tests/test_workouts.py::test_json_quoted_ids_are_accepted`（断言 `'"12345"'` 与 `' 54321 '` 通过并转成对应整数），英文 changelog v0.1.13 亦有记录。文档此前漏回填状态。
 
 - **模块**：`garmin_mcp_lite/tools/workouts.py::_parse_positive_id`
 - **现象**：`--workout-id '[PHONE]'`（带引号字符串）报 `Invalid workout_id '[PHONE]': expected positive integer`（2026-12-09 同类失败 2 次）；CLI 定义为 `--workout-id <JSON>` 时用户极易传引号。底层 `garminconnect` 的 `_coerce_positive_id` 本身接受 `int | str`。
 - **修复建议**：`_parse_positive_id` 接受纯数字字符串并转为 int，与底层库行为对齐。
 - **验收**：数字与数字字符串两种入参均可正常删除。
 
-## F-07【P2】`garmin_gear` 字段名无文档，按直觉命名提取为空
+## F-07【P2】`garmin_gear` 字段名无文档，按直觉命名提取为空 —— ✅ 已修复（v0.1.13 起，2027-01-01 核实）
+
+> **核实证据（2027-01-01）**：`garmin_gear` docstring 与 README 工具表均已写明响应结构（`count` / `gear[]`，字段含 `id` / `name` / `type` / `distance_km` / `distance_used_km` / `max_distance_km` / `retired` / `default`），同时输出 `distance_km` 与直觉别名 `distance_used_km`；新增 `gear_type` 过滤参数。注意 Garmin 的 `gearTypeName` 本身不区分鞋类子类（跑鞋/羽毛球鞋都是 `Shoes`，docstring 已注明），按 `type` 过滤为子串匹配。
 
 - **模块**：`garmin_mcp_lite/tools/gear.py`（工具描述）
 - **现象**：实际字段是 `distance_km` / `max_distance_km`；按 `distance_used_km` 提取全表为空（2026-12-07 实际踩到，输出整列 `? km`）。工具描述未列字段名。
@@ -103,7 +111,9 @@
 - **修复建议**：`garmin_health` 支持起止日期范围；或新增晨间综合工具（睡眠+HRV+Readiness+恢复时间一次返回）。注：单日返回不全/为空的时序问题已按要求排除，本条仅指接口粒度。
 - **验收**：7 天晨间指标 1 次调用取回。
 
-## F-10【P3】错误信息不可操作
+## F-10【P3】错误信息不可操作 —— ✅ 已修复（v0.1.13 起，v0.1.18 进一步增强）
+
+> **核实证据（2027-01-01）**：`delete_workout` 异常回执自 v0.1.13 起包含 `completed`（已完成步骤）、`attempted`（尝试的 `workout_id`/`schedule_id`）与 `hint`（404 疑似原因及重读 `garmin_scheduled_workouts` 的建议），不再是裸 404；排课失败回执带 `uploaded` / `workout_id` / `conflicts`。v0.1.18 新增 `update_workout` 与 `replace` 的失败回执同样携带具体 id、已完成部分与 `hint`。
 
 - **模块**：`delete_workout` 等写工具的异常包装
 - **现象**：模板删除失败只回裸 `API Error 404`（不带 id）；撤排 404 不提示期望的 id 来源与最终一致性重试建议。排查时只能去读服务端源码定位。
@@ -128,20 +138,78 @@
 ## 优先级建议
 
 1. ~~先修 F-01 + F-02（读侧 id 与全量返回）——它们是所有排课改动验收的前提~~ → **已于 v0.1.14 完成**；
-2. ~~再修 F-03 + F-04（排课冲突与删除时序），并把 F-05 的约束写进文档~~ → **F-04/F-05 已于 v0.1.14 完成；F-03（占日静默并行）仍待处理**；
-3. F-06、F-07、F-10 为体验项，可随迭代收敛（F-08 已修复、F-09 已部分支持）。
+2. ~~再修 F-03 + F-04（排课冲突与删除时序），并把 F-05 的约束写进文档~~ → **F-04/F-05 已于 v0.1.14 完成；F-03 已于 0.1.18 以 `replace=true` 闭环（`conflicts` 提示早在 v0.1.13 已有）**；
+3. ~~F-06、F-07、F-10 体验项~~ → **经核实均自 v0.1.13 已实现，本次回填状态**；F-11（跑步动态/功率）已于 0.1.18 完成。剩余跑步相关候选为 F-09 起止日期范围、F-12 逐秒流/GPS、F-13 FIT/GPX 导出、F-15 热适应与 F-18 按活动负荷明细。
 
-## 状态总览（2026-12-28 更新）
+## 状态总览（2027-01-01 更新）
 
 | 编号 | 问题 | 状态 |
 |---|---|---|
 | F-01 | `schedule_id` 不能用于删除 | ✅ 已修复 (v0.1.14) |
 | F-02 | 同日多堂只返回第一堂 | ✅ 已修复 (v0.1.14) |
-| F-03 | 占日排课静默并行 | ⬜ 待处理 |
+| F-03 | 占日排课静默并行 | ✅ 已修复（v0.1.13 `conflicts` 提示 + v0.1.18 `replace=true`，真机写验收通过且已自清理） |
 | F-04 | 新建条目立即删除 404 / 三套 id | ✅ 已修复 (v0.1.14) |
 | F-05 | byPeriod id 跨查询漂移 | ✅ 已修复 (v0.1.14) |
-| F-06 | 数字字符串 id 被拒 | ⬜ 待处理 |
-| F-07 | gear 字段名无文档 | ⬜ 待处理 |
+| F-06 | 数字字符串 id 被拒 | ✅ 已修复（v0.1.13 起，2027-01-01 核实） |
+| F-07 | gear 字段名无文档 | ✅ 已修复（v0.1.13 起，2027-01-01 核实） |
 | F-08 | activity_detail 不透传鞋字段 | ✅ 已修复 (v0.1.13 起，v0.1.16 实测) |
 | F-09 | 健康类工具粒度碎 | 🟡 部分支持 (v0.1.16，`garmin_health` 支持 `days=1..14`) |
-| F-10 | 错误信息不可操作 | ⬜ 待处理 |
+| F-10 | 错误信息不可操作 | ✅ 已修复（v0.1.13 起，v0.1.18 增强） |
+| F-11 | 活动摘要丢跑步动态与跑步功率 | ✅ 已接入 (0.1.18，PR #60，真机只读实测通过) |
+| F-12 | 无活动逐秒流 / GPS 轨迹 | ⬜ 未接入 (v0.1.17) |
+| F-13 | 无 FIT / GPX 原文件导出 | ⬜ 未接入 (v0.1.17) |
+| F-14 | 无健康快照（Health Snapshot） | ⬜ 未接入 (v0.1.17) |
+| F-15 | 无热 / 高海拔适应指标 | ⬜ 未接入 (v0.1.17) |
+| F-16 | 无 SpO₂ 整夜序列 / 高原适应数据 | ⬜ 未接入 (v0.1.17) |
+| F-17 | 无设备闹钟与设置读取 | ⬜ 未接入 (v0.1.17) |
+| F-18 | 无按活动拆分的训练负荷明细 | ⬜ 未接入 (v0.1.17) |
+| F-19 | 排课仅覆盖跑步/骑行，无课表编辑/复制/直推手表 | 🟡 部分支持 (0.1.18 已支持跑步课原地编辑 `garmin_update_workout`；其他课型/复制/直推未接入) |
+| F-20 | 无课程（Course）读取/创建/导入 | ⬜ 未接入 (v0.1.17) |
+| F-21 | 无骑行功率曲线 | ⬜ 未接入 (v0.1.17) |
+| F-22 | Garmin Coach 计划只读，不能排期/删除/读任务 | ⬜ 未接入 (v0.1.17) |
+| F-23 | 目标/步数目标/心率功率区间只读，无写入 | ⬜ 未接入 (v0.1.17) |
+| F-24 | 步数只有当日总数，无小时/日内序列 | ⬜ 未接入 (v0.1.17) |
+
+---
+
+## 能力缺口：Forerunner 955 支持、但 MCP 未暴露（2027-01-01 实测，v0.1.17 / `410d173`）
+
+> **口径说明**：与 F-01 ~ F-10（工具侧缺陷）不同，本节是**功能覆盖缺口**。证据来源为三件套交叉核对：当前 40 个 MCP 工具清单、`garminconnect==0.3.20` 已暴露的 350 个公共方法、以及用户账号（主表 **Forerunner 955**、deviceId `3466727136`）只读实测返回的真实数据。已验证「已有工具覆盖」与「955 本身无数据/不支持」的项单列在最后，避免误报。
+
+| 编号 | 能力（955 支持） | 优先级建议 | 账号实测证据 | 底层 `garminconnect` 现成接口 | 现状 / 差距 |
+|---|---|---|---|---|---|
+| **F-11** | **活动摘要中的跑步动态与跑步功率** | **✅ 已接入（0.1.18）** | 活动 `25522272960` 原始 `summaryDTO` 有：`averagePower=317`、`normalizedPower=321`、`groundContactTime=251`、`strideLength=107.7`、`verticalOscillation=8.44`、`verticalRatio=7.84`（另有 `maxPower` / `maxRunCadence` 等 43 个字段） | `get_activity(id)` 的 `summaryDTO` | `garmin_activity_detail` 摘要只输出 16 个字段，**丢弃全部动态/功率字段**（该次 `cadence`、`vo2max`、`elevation_gain_m` 甚至为 `None`）；只有传 `fields:["splits"]` 或 `["laps"]` 才能从逐圈 `lapDTOs` 拿到功率/触地/步幅/垂直振幅 |
+| **F-12** | 活动逐秒流与 GPS 轨迹 | P2 | 955 记录完整逐秒流 | `get_activity_details()`、`get_activity_polyline()`、`get_activity_subsecond_details()` | 未接入；做步态/配速漂移/心率漂移复盘时只能借用 RQrun 数据 |
+| **F-13** | FIT / GPX 原文件导出 | P2 | 955 保存完整 FIT（含 GPS/功率/动态） | `download_activity(id, ActivityDownloadFormat.FIT / GPX)` | 未接入，无法导出原始文件供第三方工具分析 |
+| **F-14** | 健康快照（Health Snapshot） | P2 | 账号有实测记录：`2026-12-21`「健康快照 – 下午」（`activityUuid: 2719a8b8-…`） | `get_health_snapshots_range()`、`get_health_snapshot(date, snapshot_uuid)` | 未接入 |
+| **F-15** | 热适应 / 高海拔适应 | P2 | 实测 2027-01-01 返回真实值：`heatAcclimationDate="2026-12-31"`、`heatAcclimation`、`altitudeAcclimation=0` | `get_heat_altitude_acclimation(date)`、`get_acclimation_stats(start, end)` | 未接入（后者返回含 `overallSpo2Average` 与逐小时 SpO₂ 数组的区间统计） |
+| **F-16** | SpO₂ 整夜序列 / 高原适应明细 | P3 | `get_spo2_acclimation_data("2027-01-01")` 返回 28 字段（含起止时间戳与整夜序列） | `get_spo2_acclimation_data(date)` | 未接入；`garmin_health` 的 `spo2` 仅有 `avg` / `min` / `latest` / `avg_7d` 四个汇总值 |
+| **F-17** | 手表闹钟与设备设置读取 | P3 | 实测 `get_device_alarms()` 返回 5 个闹钟（`alarmTime` 分钟数、`alarmMode`、`alarmSound` 等）；`get_device_settings(3466727136)` 返回 `allUnits="metric"`、`alarms` 等 | `get_device_alarms()`、`get_device_settings(device_id)` | `garmin_device` 只返回设备列表与固件信息 |
+| **F-18** | 按活动拆分的训练负荷明细 | P3 | `get_training_load_activities("2026-11-15", "2027-01-01")` 返回逐条 `activityId` / `trainingEffectLabel` / `activityTrainingLoad` / `startLocal` | `get_training_load_activities(start, end)` | 未接入；`garmin_training_load_trend` 只有按天聚合的负荷 |
+| **F-19** | 其他课型的排课 + 课表编辑 / 复制 / 直接推表 | P2 | 955 支持游泳、力量、步行、徒步课型 | `upload_swimming_workout()`、`upload_strength_workout()`、`upload_hiking_workout()`、`upload_walking_workout()`、`update_workout()`、`copy_workout()`、`push_workout_to_device()` | MCP 仅有 `garmin_schedule_running_workout` 与 `garmin_schedule_cycling_workout`；**无课表编辑工具**（改一节已排课的距离只能删除后重建，例如 1-05 校准课）；不能复制已有课表或绕过日历直接推送到手表 |
+| **F-20** | 课程（Course）读取 / 创建 / 导入 | P3 | 955 支持路线导航与 ClimbPro（用户账号当前 `get_courses()` 为 `[]`） | `get_courses()`、`create_course()`、`import_course()`、`download_course()`、`delete_course()` | 工具集中没有任何 `course` 工具 |
+| **F-21** | 骑行功率曲线 | P3 | 955 支持骑行功率（`get_power_curve` 限定 `sport` 为 `cycling` / `rowing`，传 `running` 返回 HTTP 400 `Invalid activity type`） | `get_power_curve(start, end, sport="cycling")` | 未接入；`garmin_cycling_power` 只返回 FTP |
+| **F-22** | Garmin Coach 训练计划的排期 / 删除 / 任务明细 | P3 | 955 支持 Garmin Coach | `schedule_training_plan()`、`delete_training_plan()`、`get_training_plan_tasks()`、`search_training_plans()` | `garmin_coach` 只读计划列表（`get_training_plans` / `get_training_plan_by_id`） |
+| **F-23** | 目标 / 步数目标 / 心率与功率区间写入 | P3 | 955 支持上述设置 | `set_daily_goal()`、`set_steps_goal()`、`update_heart_rate_zones()`、`update_power_zones()`、`get_power_zones_for_sport()` | `garmin_goals` 与 `garmin_zones` 均只读（且 `garmin_zones` 仅心率区间，无功率区间读取） |
+| **F-24** | 步数的逐小时 / 日内序列 | P3 | 955 记录日内步数分布 | `get_steps_data(date)`、`get_daily_steps(date)` | `garmin_health` 的 `steps` 只有当日总步数与目标步数 |
+
+### 缺口落地注意事项（给开发 agent）
+
+1. **F-11 最小改法**：在 `garmin_mcp_lite/tools/activities.py` 的 `get_activity_detail` 摘要构造处，把 `summaryDTO` 的 `averagePower` / `normalizedPower` / `maxPower` / `groundContactTime` / `strideLength`（厘米）/ `verticalOscillation`（厘米）/ `verticalRatio` / `averageRunCadence` / `maxRunCadence` 一并映射输出。`client.get_activity()` 已经在拉这份数据，**只是没透传，不需要多打一次接口**。注意单位：`strideLength` 为厘米、`verticalOscillation` 为厘米（不同于 RQrun 的毫米）、GCT 为毫秒。
+2. **F-19 修改课表的直接痛点（跑步侧已解决，0.1.18，真机验收通过）**：`garmin_update_workout(workout_id, ...)` 用原地 PUT 更新模板，保留 `workout_id` 与日历 `schedule_id`；只传 `name`/`description` 保留原步骤，传跑步步骤参数则重建。同日整换可用 `schedule_running_workout(..., replace=true)`。两者均已在 `2027-03-15` 真机验收通过并清理。其他课型排课、复制与直推手表仍待接入。
+3. **与 F-03 的衔接（已闭环，0.1.18）**：`conflicts` 提示自 v0.1.13 已有（默认仍并行排入，因一天两练合理）；0.1.18 增加 `replace=true` 选项满足「先撤旧再排新」诉求，F-03 标记为已修复。
+
+### 已核实「不是缺口」的项（防止开发侧重复造轮子）
+
+- **已在现有工具中覆盖**（此前初稿差点误报，特此核准）：
+  - 耐久得分 / 坡度得分 / 跑步耐受度 → 已在 **`garmin_performance_trend`** 返回（实测 `endurance.latest.score=7726`、`hill.avg=39`、`running_tolerance` 字段均在）。
+  - SpO₂（日均/最低/最新/7 日均）、呼吸、压力、身体电量、步数、爬楼、强度分钟、生活方式日志 → 已在 **`garmin_health`** 覆盖。
+  - 4 周负荷平衡、体能年龄 → 已在 **`garmin_training_status`** 覆盖。
+  - 力量训练动作组明细 → 已由 **`garmin_strength_analysis`** 覆盖。
+  - 时差顾问读写 → v0.1.17 已合入 4 个 `jetlag` 工具。
+- **955 上无有效数据或接口本身不支持，不必做进 MCP**：
+  - 跑步经济性 `get_running_economy` → 账号实测返回 `{}`（空）。
+  - 最大单次力量 `get_one_rep_max` → 返回 `[]`。
+  - 耐力曲线 `get_stamina_curve` → 接口持续 HTTP 500（955 侧不可用）。
+  - 午睡 `get_naps` → 返回 `[]`（无记录）。
+  - 跑步功率曲线 → `get_power_curve` 服务端明确只接受 `cycling` 与 `rowing`（不支持跑步）。
