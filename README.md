@@ -446,6 +446,12 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.19
+- Fix: `garmin_zones` lactate threshold pace was 10× too slow (`42:15`/km). Garmin's `/latestLactateThreshold` reports `speed` in cm/ms (×10 = m/s); the live 4:14/km value now comes back correctly.
+- New: `garmin_zones` for `sport="running"` also returns `power_zones` (`ftp_watts` and watt ranges), and `garmin_activity_detail` accepts `fields=["powerZones"]` (`power_zones` seconds and lower watt bounds per zone).
+- New: `garmin_schedule_running_workout` and `garmin_update_workout` support running power targets (`target_watts_min`/`target_watts_max`, `target_ftp_pct_min`/`target_ftp_pct_max`, plus per-interval `watts_*`/`ftp_pct_*`), cadence targets (`cadence_min`/`cadence_max` in spm), and one-level repeat groups in `intervals` (`{"repeat": N, "steps": [...]}`). Verified on a live account upload and cleaned up.
+- New: `garmin_reschedule_workout` moves an already-scheduled workout to another `date` in place (PUT), keeping `schedule_id` and the template; reports target-day `conflicts` or unschedules them with `replace=true`, and reads back both dates to verify. Total tools: 42 (29 read / 13 write). Verified live and self-cleaned.
+
 ### 0.1.18
 - New: `garmin_activity_detail` returns running power and dynamics straight from `summaryDTO` (no extra request) — `avg_power_watts`, `normalized_power_watts`, `max_power_watts`, `ground_contact_time_ms` (ms), `stride_length_cm` and `vertical_oscillation_cm` (cm), `vertical_ratio_pct` (%), `max_cadence` — and `cadence` now reads `averageRunCadence` first so it is no longer null on Forerunner 955 runs (F-11).
 - New: `garmin_update_workout` edits an existing workout template in place via Garmin's PUT, keeping its `workout_id` and calendar `schedule_id` (F-19 running side). Name/description-only edits preserve existing steps and sport; step parameters rebuild running steps. Reads back and reports `verified`.
