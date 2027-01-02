@@ -165,6 +165,130 @@ class TestSummaryDynamics:
             assert result[key] is None
 
 
+class TestSummaryExtras:
+    def test_remaining_summary_fields_pass_through_without_extra_calls(self, mock_get_client) -> None:
+        summary = dict(mock_get_client.get_activity.return_value["summaryDTO"])
+        summary.update({
+            "averageMovingSpeed": 3.75,
+            "avgElevation": 12.34,
+            "avgGradeAdjustedSpeed": 3.5,
+            "avgRespirationRate": 39.42,
+            "beginPotentialStamina": 99.0,
+            "bmrCalories": 270.0,
+            "differenceBodyBattery": -40,
+            "directWorkoutFeel": 3,
+            "directWorkoutRpe": 90,
+            "elapsedDuration": 11599.41,
+            "elevationLoss": 2302.0,
+            "endLatitude": 22.762877102941275,
+            "endLongitude": 108.3899007551372,
+            "endPotentialStamina": 1.0,
+            "groundContactBalanceLeft": 49.68000030517578,
+            "maxElevation": 81.24,
+            "maxRespirationRate": 52.74,
+            "maxSpeed": 5.0,
+            "maxVerticalSpeed": 0.42,
+            "minActivityLapDuration": 69.175,
+            "minAvailableStamina": 1.0,
+            "minElevation": -3.2,
+            "minHR": 123.0,
+            "minPower": 45.0,
+            "minRespirationRate": 31.969999313354492,
+            "moderateIntensityMinutes": 0,
+            "movingDuration": 11542.878,
+            "recoveryHeartRate": 54,
+            "startLatitude": 22.815822903066874,
+            "startLongitude": 108.32804063335061,
+            "startTimeGMT": "2026-12-19T23:31:21.0",
+            "totalWork": 1007.6324218022827,
+            "vigorousIntensityMinutes": 190,
+            "waterEstimated": 3207.0,
+        })
+        mock_get_client.get_activity.return_value = {
+            **mock_get_client.get_activity.return_value,
+            "summaryDTO": summary,
+        }
+
+        result = get_activity_detail(12345)
+
+        mock_get_client.get_activity.assert_called_once_with("12345")
+        assert result["moving_duration_s"] == 11543
+        assert result["elapsed_duration_s"] == 11599
+        assert result["moving_pace"] == "04:26"
+        assert result["grade_adjusted_pace"] == "04:45"
+        assert result["fastest_pace"] == "03:20"
+        assert result["avg_elevation_m"] == 12.3
+        assert result["min_elevation_m"] == -3.2
+        assert result["max_elevation_m"] == 81.2
+        assert result["elevation_loss_m"] == 2302.0
+        assert result["max_vertical_speed_mps"] == 0.42
+        assert result["min_hr"] == 123
+        assert result["min_power_watts"] == 45
+        assert result["recovery_hr"] == 54
+        assert result["ground_contact_balance_left_pct"] == 49.7
+        assert result["avg_respiration"] == 39.4
+        assert result["min_respiration"] == 32.0
+        assert result["max_respiration"] == 52.7
+        assert result["begin_stamina"] == 99.0
+        assert result["end_stamina"] == 1.0
+        assert result["min_stamina"] == 1.0
+        assert result["body_battery_change"] == -40
+        assert result["workout_feel"] == 3
+        assert result["workout_rpe"] == 90
+        assert result["moderate_intensity_min"] == 0
+        assert result["vigorous_intensity_min"] == 190
+        assert result["min_lap_duration_s"] == 69.2
+        assert result["bmr_calories"] == 270
+        assert result["water_estimated_ml"] == 3207
+        assert result["total_work"] == 1007.6
+        assert result["start_time_gmt"] == "2026-12-19T23:31:21.0"
+        assert result["start_lat"] == 22.815823
+        assert result["start_lon"] == 108.328041
+        assert result["end_lat"] == 22.762877
+        assert result["end_lon"] == 108.389901
+
+    def test_absent_summary_extras_are_none(self) -> None:
+        result = get_activity_detail(12345)
+
+        for key in (
+            "moving_duration_s",
+            "elapsed_duration_s",
+            "moving_pace",
+            "grade_adjusted_pace",
+            "fastest_pace",
+            "avg_elevation_m",
+            "min_elevation_m",
+            "max_elevation_m",
+            "elevation_loss_m",
+            "max_vertical_speed_mps",
+            "min_hr",
+            "min_power_watts",
+            "recovery_hr",
+            "ground_contact_balance_left_pct",
+            "avg_respiration",
+            "min_respiration",
+            "max_respiration",
+            "begin_stamina",
+            "end_stamina",
+            "min_stamina",
+            "body_battery_change",
+            "workout_feel",
+            "workout_rpe",
+            "moderate_intensity_min",
+            "vigorous_intensity_min",
+            "min_lap_duration_s",
+            "bmr_calories",
+            "water_estimated_ml",
+            "total_work",
+            "start_time_gmt",
+            "start_lat",
+            "start_lon",
+            "end_lat",
+            "end_lon",
+        ):
+            assert result[key] is None
+
+
 class TestPartialUpdate:
     def test_a_field_that_fails_is_named_not_silently_dropped(self, mock_get_client) -> None:
         # The name landed, the type did not: the caller has to know the account
