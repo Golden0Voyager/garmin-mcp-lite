@@ -7,6 +7,7 @@ from garmin_mcp_lite.tools._common import (
     activity_type_key,
     as_dict,
     as_list,
+    pace_from_speed,
     summarize_activity,
 )
 
@@ -134,6 +135,19 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
     and `vertical_oscillation_cm` (cm, not mm), `vertical_ratio_pct` (%),
     `cadence` (spm, from `averageRunCadence`) and `max_cadence` (spm). Fields a
     sport does not record are returned as null.
+
+    Remaining `summaryDTO` metrics are passed through without extra requests:
+    `moving_duration_s` / `elapsed_duration_s` (s), `moving_pace` /
+    `grade_adjusted_pace` / `fastest_pace` (min/km), terrain
+    (`avg_elevation_m`, `min_elevation_m`, `max_elevation_m`, `elevation_loss_m`,
+    `max_vertical_speed_mps`), `min_hr`, `min_power_watts`, `recovery_hr`,
+    `ground_contact_balance_left_pct`, respiration (`avg_respiration`,
+    `min_respiration`, `max_respiration` breaths/min), stamina
+    (`begin_stamina`, `end_stamina`, `min_stamina`, `body_battery_change`),
+    `workout_feel`, `workout_rpe`, `moderate_intensity_min`,
+    `vigorous_intensity_min`, `min_lap_duration_s`, `bmr_calories`,
+    `water_estimated_ml`, `total_work`, `start_time_gmt`, and
+    `start_lat`/`start_lon`/`end_lat`/`end_lon`.
     """
     client = get_client()
     # garminconnect treats activity IDs as path segments; pass the str form it
@@ -169,6 +183,40 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
                 "anaerobic": activity.get("anaerobicTrainingEffect"),
                 "anaerobic_message": activity.get("anaerobicTrainingEffectMessage"),
             },
+            "moving_duration_s": _int_metric(activity.get("movingDuration")),
+            "elapsed_duration_s": _int_metric(activity.get("elapsedDuration")),
+            "moving_pace": pace_from_speed(activity.get("averageMovingSpeed")),
+            "grade_adjusted_pace": pace_from_speed(activity.get("avgGradeAdjustedSpeed")),
+            "fastest_pace": pace_from_speed(activity.get("maxSpeed")),
+            "avg_elevation_m": _round_metric(activity.get("avgElevation"), 1),
+            "min_elevation_m": _round_metric(activity.get("minElevation"), 1),
+            "max_elevation_m": _round_metric(activity.get("maxElevation"), 1),
+            "elevation_loss_m": _round_metric(activity.get("elevationLoss"), 1),
+            "max_vertical_speed_mps": _round_metric(activity.get("maxVerticalSpeed"), 2),
+            "min_hr": _int_metric(activity.get("minHR")),
+            "min_power_watts": _int_metric(activity.get("minPower")),
+            "recovery_hr": _int_metric(activity.get("recoveryHeartRate")),
+            "ground_contact_balance_left_pct": _round_metric(activity.get("groundContactBalanceLeft"), 1),
+            "avg_respiration": _round_metric(activity.get("avgRespirationRate"), 1),
+            "min_respiration": _round_metric(activity.get("minRespirationRate"), 1),
+            "max_respiration": _round_metric(activity.get("maxRespirationRate"), 1),
+            "begin_stamina": _round_metric(activity.get("beginPotentialStamina"), 1),
+            "end_stamina": _round_metric(activity.get("endPotentialStamina"), 1),
+            "min_stamina": _round_metric(activity.get("minAvailableStamina"), 1),
+            "body_battery_change": _int_metric(activity.get("differenceBodyBattery")),
+            "workout_feel": _int_metric(activity.get("directWorkoutFeel")),
+            "workout_rpe": _int_metric(activity.get("directWorkoutRpe")),
+            "moderate_intensity_min": _int_metric(activity.get("moderateIntensityMinutes")),
+            "vigorous_intensity_min": _int_metric(activity.get("vigorousIntensityMinutes")),
+            "min_lap_duration_s": _round_metric(activity.get("minActivityLapDuration"), 1),
+            "bmr_calories": _int_metric(activity.get("bmrCalories")),
+            "water_estimated_ml": _int_metric(activity.get("waterEstimated")),
+            "total_work": _round_metric(activity.get("totalWork"), 1),
+            "start_time_gmt": activity.get("startTimeGMT"),
+            "start_lat": _round_metric(activity.get("startLatitude"), 6),
+            "start_lon": _round_metric(activity.get("startLongitude"), 6),
+            "end_lat": _round_metric(activity.get("endLatitude"), 6),
+            "end_lon": _round_metric(activity.get("endLongitude"), 6),
         }
     )
 

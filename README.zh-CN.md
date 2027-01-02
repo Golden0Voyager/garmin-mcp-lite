@@ -41,7 +41,7 @@
 | 工具 | 功能 |
 |:---|:---|
 | `garmin_activities` | 查跑步/骑行/游泳/潜水记录，支持日期/类型筛选 |
-| `garmin_activity_detail` | 单次活动详情（配速、心率区间、分段、圈数），默认附带训练负荷、有氧/无氧训练效果，以及直接从 `summaryDTO` 透传的跑步功率与跑姿动态（不额外请求接口）：`avg_power_watts`、`normalized_power_watts`、`max_power_watts`、`ground_contact_time_ms`（毫秒）、`stride_length_cm` 与 `vertical_oscillation_cm`（厘米，非毫米）、`vertical_ratio_pct`（%）、`cadence` 与 `max_cadence`（spm）；未记录该字段的运动对应值为 null。可选 `fields`：`"splits"`、`"hrZones"`、`"powerZones"`（各功率区间秒数与下限瓦特，以 `power_zones` 返回）、`"laps"`、`"weather"`、`"gear"`、`"typedSplits"` |
+| `garmin_activity_detail` | 单次活动详情（配速、心率区间、分段、圈数），默认附带训练负荷、有氧/无氧训练效果，以及直接从 `summaryDTO` 透传的完整指标（不额外请求接口）：跑步功率/跑姿动态（`avg_power_watts`、`normalized_power_watts`、`max_power_watts`、`ground_contact_time_ms`、`stride_length_cm`、`vertical_oscillation_cm`、`vertical_ratio_pct`、`cadence`、`max_cadence`）、运动/总用时秒数、运动/坡度修正/最快配速、海拔范围与累计下降、`min_hr`、`min_power_watts`、`recovery_hr`、`ground_contact_balance_left_pct`、呼吸率均值/最小/最大、体力（`begin_stamina`/`end_stamina`/`min_stamina`）、`body_battery_change`、`workout_feel`、`workout_rpe`、强度分钟数、`min_lap_duration_s`、`bmr_calories`、`water_estimated_ml`、`total_work`、`start_time_gmt` 及起终点坐标；未记录该字段的运动对应值为 null。可选 `fields`：`"splits"`、`"hrZones"`、`"powerZones"`（各功率区间秒数与下限瓦特，以 `power_zones` 返回）、`"laps"`、`"weather"`、`"gear"`、`"typedSplits"` |
 | `garmin_update_activity` | **写入**修正活动的名称、备注或运动类型。未知类型会在任何写入之前被拒绝，并列出确实存在的类型键；Garmin 的 PUT 不返回内容，因此工具会回读，用 `verified` 说明是否真的落库 |
 | `garmin_training_plan` | 今日/指定日期训练课表 |
 | `garmin_scheduled_workouts` | 列出 Garmin 日历上已排的课表（`days` 默认 14 天，可指定 `start`）：排课工具的读取侧，含每节课的步骤目标 |
