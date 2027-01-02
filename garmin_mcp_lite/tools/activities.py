@@ -51,9 +51,18 @@ _DEFAULT_STREAM_METRICS = (
     "cadence",
     "elevation_m",
 )
+_DEFAULT_STREAM_POINTS = 1800
+_MAX_STREAM_POINTS = 20000
+_STREAM_WINDOW_BUFFER_S = 120
 
 
-def _streams_summary(raw: Any, requested: list[str], points: int) -> dict:
+def _streams_summary(
+    raw: Any,
+    requested: list[str],
+    points: int,
+    start_s: int | None = None,
+    end_s: int | None = None,
+) -> dict:
     """Turn Garmin's parallel metric arrays into a compact column-oriented table."""
     payload = as_dict(raw)
     indices: dict[str, int] = {}
@@ -69,6 +78,29 @@ def _streams_summary(raw: Any, requested: list[str], points: int) -> dict:
         if isinstance(item, dict):
             raw_rows.append(as_list(item.get("metrics")))
 
+    window_active = start_s is not None or end_s is not None
+    if window_active:
+        elapsed_idx = indices.get("sumElapsedDuration")
+        if elapsed_idx is None:
+            return {
+                "error": (
+                    "stream_start_s/stream_end_s require the elapsed duration metric, "
+                    "which this activity does not provide."
+                )
+            }
+        selected_rows: list[list[Any]] = []
+        for row in raw_rows:
+            elapsed = row[elapsed_idx] if elapsed_idx < len(row) else None
+            if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool):
+                continue
+            if start_s is not None and elapsed < start_s:
+                continue
+            if end_s is not None and elapsed > end_s:
+                continue
+            selected_rows.append(row)
+    else:
+        selected_rows = raw_rows
+
     present = [name for name in requested if _STREAM_METRICS[name][0] in indices]
     missing = [name for name in requested if name not in present]
     columns: list[list[Any]] = []
@@ -76,20 +108,23 @@ def _streams_summary(raw: Any, requested: list[str], points: int) -> dict:
         raw_key, digits = _STREAM_METRICS[name]
         idx = indices[raw_key]
         if digits is None:
-            columns.append([_int_metric(row[idx] if idx < len(row) else None) for row in raw_rows])
+            columns.append([_int_metric(row[idx] if idx < len(row) else None) for row in selected_rows])
         else:
-            columns.append([_round_metric(row[idx] if idx < len(row) else None, digits) for row in raw_rows])
+            columns.append([_round_metric(row[idx] if idx < len(row) else None, digits) for row in selected_rows])
     rows = [list(row) for row in zip(*columns, strict=False)] if columns else []
     total = _int_metric(payload.get("totalMetricsCount"))
     summary: dict[str, Any] = {
         "source": "get_activity_details",
         "requested_points": points,
-        "returned_points": len(raw_rows),
+        "fetched_points": len(raw_rows),
+        "returned_points": len(selected_rows),
         "total_points": total,
         "sampled": bool(total and total > len(raw_rows)),
         "metrics": present,
         "rows": rows,
     }
+    if window_active:
+        summary["window"] = {"start_s": start_s, "end_s": end_s}
     if missing:
         summary["missing_metrics"] = missing
     return summary
@@ -223,7 +258,9 @@ def get_activity_detail(
     activity_id: int,
     fields: list[str] | None = None,
     stream_metrics: list[str] | None = None,
-    stream_max_points: int = 300,
+    stream_max_points: int = _DEFAULT_STREAM_POINTS,
+    stream_start_s: int | None = None,
+    stream_end_s: int | None = None,
 ) -> dict:
     """Get detailed metrics for a single activity by ID.
 
@@ -248,8 +285,16 @@ def get_activity_detail(
                 performance_condition. Defaults to elapsed_s, distance_m,
                 heart_rate, speed_mps, power_w, cadence, elevation_m.
         stream_max_points: Target sample count for "streams" (clamped to
-                10..2000, default 300). Garmin samples the full activity down to
-                roughly this many points; totals are reported in total_points.
+                10..20000, default 1800). Garmin samples the full activity down
+                to roughly this many points; totals are reported in total_points.
+                Ignored when a time window is requested.
+        stream_start_s: Optional inclusive start of a 1-second-resolution
+                "streams" time window, in elapsed seconds. When either window
+                bound is set, the whole activity is fetched at up to 1 Hz and
+                only rows inside the window are returned (requires Garmin's
+                elapsed-duration metric).
+        stream_end_s: Optional inclusive end of the "streams" time window, in
+                elapsed seconds.
 
     The summary also carries running power and dynamics straight from
     `summaryDTO` (no extra request): `avg_power_watts` / `normalized_power_watts`
@@ -383,19 +428,46 @@ def get_activity_detail(
         if "streams" in requested:
             requested_metrics = list(stream_metrics) if stream_metrics else list(_DEFAULT_STREAM_METRICS)
             unknown = [name for name in requested_metrics if name not in _STREAM_METRICS]
-            if unknown:
+            window_active = stream_start_s is not None or stream_end_s is not None
+            invalid_window = (
+                (stream_start_s is not None and stream_start_s < 0)
+                or (stream_end_s is not None and stream_end_s < 0)
+                or (
+                    stream_start_s is not None
+                    and stream_end_s is not None
+                    and stream_start_s > stream_end_s
+                )
+            )
+            if invalid_window:
+                result["streams"] = {
+                    "error": (
+                        "Invalid stream window: stream_start_s and stream_end_s must be "
+                        "non-negative and stream_start_s <= stream_end_s."
+                    )
+                }
+            elif unknown:
                 result["streams"] = {
                     "error": f"Unknown stream_metrics: {', '.join(unknown)}.",
                     "supported_metrics": sorted(_STREAM_METRICS),
                 }
             else:
-                points = max(10, min(2000, stream_max_points))
+                if window_active:
+                    duration = _int_metric(activity.get("duration"))
+                    points = (
+                        max(10, min(_MAX_STREAM_POINTS, duration + _STREAM_WINDOW_BUFFER_S))
+                        if duration
+                        else _MAX_STREAM_POINTS
+                    )
+                else:
+                    points = max(10, min(_MAX_STREAM_POINTS, stream_max_points))
                 try:
                     raw_streams = client.get_activity_details(str(activity_id), maxchart=points, maxpoly=0)
                 except Exception as e:
                     result["streams"] = {"error": str(e)}
                 else:
-                    result["streams"] = _streams_summary(raw_streams, requested_metrics, points)
+                    result["streams"] = _streams_summary(
+                        raw_streams, requested_metrics, points, stream_start_s, stream_end_s
+                    )
         if "gps" in requested:
             try:
                 result["gps"] = _gps_summary(client.get_activity_polyline(str(activity_id)))
