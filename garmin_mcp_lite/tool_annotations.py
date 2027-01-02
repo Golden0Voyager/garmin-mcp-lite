@@ -18,6 +18,7 @@ from mcp.types import ToolAnnotations
 # Read a Garmin payload and change nothing.
 READ_ONLY: frozenset[str] = frozenset(
     {
+        "garmin_acclimation",
         "garmin_activities",
         "garmin_activity_detail",
         "garmin_body_composition",
@@ -36,12 +37,14 @@ READ_ONLY: frozenset[str] = frozenset(
         "garmin_jetlag_status",
         "garmin_jetlag_trips",
         "garmin_ledger_read",
+        "garmin_morning_status",
         "garmin_performance_trend",
         "garmin_personal_records",
         "garmin_race_prediction",
         "garmin_scheduled_workouts",
         "garmin_status",
         "garmin_strength_analysis",
+        "garmin_training_load_activities",
         "garmin_training_load_trend",
         "garmin_training_plan",
         "garmin_training_status",
