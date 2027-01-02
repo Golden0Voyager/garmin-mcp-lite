@@ -25,6 +25,8 @@ def get_health_data(
     metric: Literal["sleep", "hrv", "stress", "body_battery", "spo2", "respiration", "intensity", "steps", "lifestyle", "all"] = "all",
     date: str | None = None,
     days: int = 1,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ) -> dict:
     """Get health metrics for one day, or a window ending on that day.
 
@@ -49,7 +51,14 @@ def get_health_data(
             `{"start", "end", "count", "days": [...]}` with one single-day
             result per day, oldest first. Each day costs one request per
             metric, so the cap keeps a wide `all` window bounded.
+        start_date: Start of an explicit inclusive YYYY-MM-DD range. Must be
+            paired with `end_date`; when either bound is supplied, `date` and
+            `days` are ignored. Ranges are capped at 31 days and always use
+            the `{"start", "end", "count", "days": [...]}` window shape.
+        end_date: End of the explicit inclusive YYYY-MM-DD range.
     """
+    if start_date is not None or end_date is not None:
+        return _health_for_range(metric, start_date, end_date)
     if not 1 <= days <= 14:
         return {"error": f"Invalid days {days}: expected between 1 and 14."}
 
@@ -69,6 +78,151 @@ def get_health_data(
         for offset in range(days - 1, -1, -1)
     ]
     return {"start": window[0]["date"], "end": end, "count": days, "days": window}
+
+
+def _health_for_range(metric: str, start_date: str | None, end_date: str | None) -> dict:
+    if start_date is None or end_date is None:
+        return {"error": "start_date and end_date must be provided together."}
+    try:
+        first_day = _date.fromisoformat(start_date)
+        last_day = _date.fromisoformat(end_date)
+    except ValueError:
+        return {"error": f"Invalid date range {start_date!r}..{end_date!r}: expected YYYY-MM-DD."}
+    if first_day > last_day:
+        return {"error": f"Invalid date range: start_date {start_date} is after end_date {end_date}."}
+    span = (last_day - first_day).days + 1
+    if span > 31:
+        return {"error": f"Invalid date range: {span} days exceeds the 31-day limit."}
+
+    client = get_client()
+    window = [
+        _health_for_day(client, metric, (first_day + _timedelta(days=offset)).isoformat())
+        for offset in range(span)
+    ]
+    return {"start": start_date, "end": end_date, "count": span, "days": window}
+
+
+def get_morning_status(date: str | None = None) -> dict:
+    """One-call morning recovery snapshot: sleep, HRV, readiness, HR and battery.
+
+    Combines the sleep, HRV, body-battery and resting-HR readings already used
+    by `garmin_health` with the latest training-readiness entry for `date`
+    (defaults to the account's today). Each section keeps its own `error`
+    payload if its upstream request fails; `readiness` is null when Garmin has
+    no entry for the day.
+    """
+    client = get_client()
+    day = date if date is not None else account_today(client)
+    try:
+        _date.fromisoformat(day)
+    except ValueError:
+        return {"error": f"Invalid date {date!r}: expected YYYY-MM-DD."}
+
+    sleep = _health_for_day(client, "sleep", day).get("sleep")
+    hrv = _health_for_day(client, "hrv", day).get("hrv")
+    body_battery = _health_for_day(client, "body_battery", day).get("body_battery")
+    daily = _health_for_day(client, "steps", day).get("daily_summary") or {}
+
+    readiness: Any
+    try:
+        entries = client.get_training_readiness(day)
+    except Exception as e:
+        readiness = {"error": str(e)}
+    else:
+        candidates = [entry for entry in as_list(entries) if isinstance(entry, dict)]
+        if not candidates:
+            readiness = None
+        else:
+            latest = max(candidates, key=lambda entry: entry.get("timestampLocal") or entry.get("timestamp") or "")
+            recovery = latest.get("recoveryTime")
+            readiness = {
+                "date": latest.get("calendarDate") or day,
+                "score": latest.get("score"),
+                "level": latest.get("level"),
+                "feedback": latest.get("feedbackLong") or latest.get("feedbackShort"),
+                "sleep_score": latest.get("sleepScore"),
+                "recovery_time_h": (
+                    round(recovery / 60, 1)
+                    if isinstance(recovery, (int, float)) and not isinstance(recovery, bool)
+                    else None
+                ),
+                "acute_load": latest.get("acuteLoad"),
+                "hrv_weekly_average": latest.get("hrvWeeklyAverage"),
+            }
+
+    resting_hr = sleep.get("resting_hr") if isinstance(sleep, dict) else None
+    if resting_hr is None:
+        resting_hr = daily.get("resting_hr")
+    return {
+        "date": day,
+        "sleep": sleep,
+        "hrv": hrv,
+        "readiness": readiness,
+        "resting_hr": resting_hr,
+        "body_battery": body_battery,
+    }
+
+
+def get_acclimation(date: str | None = None, days: int = 7) -> dict:
+    """Heat and altitude acclimation, plus a compact SpO2 acclimation summary.
+
+    `date` is the last day of the window (defaults to the account's today) and
+    `days` is 1..30 (default 7). The latest acclimation snapshot supplies heat
+    percentage, altitude acclimation and their trends/dates; the range stats
+    supply the overall SpO2 average and daily averages. Each section is
+    isolated so one failing upstream call does not drop the other.
+    """
+    if not 1 <= days <= 30:
+        return {"error": f"Invalid days {days}: expected between 1 and 30."}
+
+    client = get_client()
+    end = date if date is not None else account_today(client)
+    try:
+        end_day = _date.fromisoformat(end)
+    except ValueError:
+        return {"error": f"Invalid date {date!r}: expected YYYY-MM-DD."}
+    first = (end_day - _timedelta(days=days - 1)).isoformat()
+
+    result: dict[str, Any] = {"start": first, "end": end}
+    try:
+        raw = as_dict(client.get_heat_altitude_acclimation(end))
+        result["acclimation"] = {
+            "date": raw.get("calendarDate"),
+            "heat": {
+                "acclimation_pct": get_first(raw, "heatAcclimationPercentage", "heatAcclimation"),
+                "previous_pct": get_first(raw, "previousHeatAcclimationPercentage", "previousHeatAcclimation"),
+                "trend": raw.get("heatTrend"),
+                "acclimated_since": raw.get("heatAcclimationDate"),
+                "previous_date": raw.get("previousHeatAcclimationDate"),
+            },
+            "altitude": {
+                "acclimation": raw.get("altitudeAcclimation"),
+                "previous": raw.get("previousAltitudeAcclimation"),
+                "trend": raw.get("altitudeTrend"),
+                "acclimated_since": raw.get("altitudeAcclimationDate"),
+                "previous_date": raw.get("previousAltitudeAcclimationDate"),
+                "current_altitude_m": raw.get("currentAltitude"),
+                "previous_altitude_m": raw.get("previousAltitude"),
+                "local_timestamp": raw.get("altitudeAcclimationLocalTimestamp"),
+            },
+        }
+    except Exception as e:
+        result["acclimation"] = {"error": str(e)}
+
+    try:
+        stats = as_dict(client.get_acclimation_stats(first, end))
+        daily = [
+            {"date": row[0], "avg": row[1]}
+            for row in as_list(stats.get("spo2DailyAverageArray"))
+            if isinstance(row, list) and len(row) >= 2
+        ]
+        result["spo2"] = {
+            "overall_average": stats.get("overallSpo2Average"),
+            "daily_averages": daily,
+        }
+    except Exception as e:
+        result["spo2"] = {"error": str(e)}
+    return result
 
 
 def _health_for_day(client: Any, metric: str, date: str) -> dict[str, Any]:

@@ -123,6 +123,59 @@ def training_load_trend(days: int = 28, end: str | None = None) -> dict:
     return result
 
 
+def training_load_activities(
+    days: int = 7,
+    end: str | None = None,
+    activity_type: str | None = None,
+) -> dict:
+    """Individual activities and the training load Garmin assigns to each.
+
+    One request over the window (`get_training_load_activities`). `days`
+    defaults to 7 and is capped at 90; `end` defaults to the account's today.
+    `activity_type` optionally passes Garmin's activity type filter (for
+    example `"running"`). Activities are returned oldest first, with Garmin's
+    `trainingEffectLabelSrvrCalc` preferred over `trainingEffectLabel` when
+    present.
+    """
+    client = get_client()
+    try:
+        first, last = _window(days, end, account_today(client))
+    except ValueError as e:
+        return {"error": str(e)}
+
+    try:
+        if activity_type:
+            rows = client.get_training_load_activities(first, last, activitytype=activity_type)
+        else:
+            rows = client.get_training_load_activities(first, last)
+    except Exception as e:
+        return {"error": str(e)}
+
+    activities: list[dict[str, Any]] = []
+    for item in as_list(rows):
+        if not isinstance(item, dict):
+            continue
+        load = _number(item.get("activityTrainingLoad"))
+        activities.append(
+            {
+                "activity_id": item.get("activityId"),
+                "start_local": item.get("startLocal"),
+                "training_load": round(float(load), 1) if load is not None else None,
+                "training_effect_label": item.get("trainingEffectLabelSrvrCalc") or item.get("trainingEffectLabel"),
+            }
+        )
+    activities.sort(key=lambda entry: str(entry.get("start_local") or ""))
+    total_load = sum(float(entry["training_load"]) for entry in activities if entry["training_load"] is not None)
+    return {
+        "start": first,
+        "end": last,
+        "activity_type": activity_type,
+        "count": len(activities),
+        "total_load": round(total_load, 1),
+        "activities": activities,
+    }
+
+
 def _endurance(first: str, last: str) -> dict:
     payload = as_dict(get_client().get_endurance_score(first, last, "weekly"))
     latest = as_dict(payload.get("enduranceScoreDTO"))
