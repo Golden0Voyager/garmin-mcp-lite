@@ -11,6 +11,106 @@ from garmin_mcp_lite.tools._common import (
     summarize_activity,
 )
 
+# Friendly stream column names -> (Garmin metricDescriptors key, decimal digits;
+# None formats as an integer). Covers every metric a Forerunner 955 emits.
+_STREAM_METRICS: dict[str, tuple[str, int | None]] = {
+    "timestamp_ms": ("directTimestamp", None),
+    "elapsed_s": ("sumElapsedDuration", None),
+    "moving_s": ("sumMovingDuration", None),
+    "duration_s": ("sumDuration", None),
+    "distance_m": ("sumDistance", None),
+    "lat": ("directLatitude", 6),
+    "lon": ("directLongitude", 6),
+    "elevation_m": ("directElevation", 1),
+    "speed_mps": ("directSpeed", 2),
+    "grade_adjusted_speed_mps": ("directGradeAdjustedSpeed", 2),
+    "vertical_speed_mps": ("directVerticalSpeed", 2),
+    "heart_rate": ("directHeartRate", None),
+    "power_w": ("directPower", None),
+    "accumulated_power": ("sumAccumulatedPower", None),
+    "cadence": ("directDoubleCadence", None),
+    "run_cadence": ("directRunCadence", None),
+    "fractional_cadence": ("directFractionalCadence", 1),
+    "ground_contact_time_ms": ("directGroundContactTime", None),
+    "ground_contact_balance_left_pct": ("directGroundContactBalanceLeft", 1),
+    "vertical_oscillation_cm": ("directVerticalOscillation", 2),
+    "vertical_ratio_pct": ("directVerticalRatio", 2),
+    "stride_length_cm": ("directStrideLength", 1),
+    "respiration": ("directRespirationRate", 1),
+    "body_battery": ("directBodyBattery", None),
+    "stamina": ("directPotentialStamina", 1),
+    "available_stamina": ("directAvailableStamina", 1),
+    "performance_condition": ("directPerformanceCondition", None),
+}
+_DEFAULT_STREAM_METRICS = (
+    "elapsed_s",
+    "distance_m",
+    "heart_rate",
+    "speed_mps",
+    "power_w",
+    "cadence",
+    "elevation_m",
+)
+
+
+def _streams_summary(raw: Any, requested: list[str], points: int) -> dict:
+    """Turn Garmin's parallel metric arrays into a compact column-oriented table."""
+    payload = as_dict(raw)
+    indices: dict[str, int] = {}
+    for descriptor in as_list(payload.get("metricDescriptors")):
+        if not isinstance(descriptor, dict):
+            continue
+        key = descriptor.get("key")
+        index = descriptor.get("metricsIndex")
+        if isinstance(key, str) and isinstance(index, int):
+            indices[key] = index
+    raw_rows: list[list[Any]] = []
+    for item in as_list(payload.get("activityDetailMetrics")):
+        if isinstance(item, dict):
+            raw_rows.append(as_list(item.get("metrics")))
+
+    present = [name for name in requested if _STREAM_METRICS[name][0] in indices]
+    missing = [name for name in requested if name not in present]
+    columns: list[list[Any]] = []
+    for name in present:
+        raw_key, digits = _STREAM_METRICS[name]
+        idx = indices[raw_key]
+        if digits is None:
+            columns.append([_int_metric(row[idx] if idx < len(row) else None) for row in raw_rows])
+        else:
+            columns.append([_round_metric(row[idx] if idx < len(row) else None, digits) for row in raw_rows])
+    rows = [list(row) for row in zip(*columns, strict=False)] if columns else []
+    total = _int_metric(payload.get("totalMetricsCount"))
+    summary: dict[str, Any] = {
+        "source": "get_activity_details",
+        "requested_points": points,
+        "returned_points": len(raw_rows),
+        "total_points": total,
+        "sampled": bool(total and total > len(raw_rows)),
+        "metrics": present,
+        "rows": rows,
+    }
+    if missing:
+        summary["missing_metrics"] = missing
+    return summary
+
+
+def _gps_summary(raw: Any) -> dict:
+    g = as_dict(as_dict(raw).get("gPolyline"))
+    return {
+        "number_of_points": g.get("numberOfPoints"),
+        "bounds": {
+            "min_lat": g.get("minLat"),
+            "min_lon": g.get("minLon"),
+            "max_lat": g.get("maxLat"),
+            "max_lon": g.get("maxLon"),
+        },
+        "start": {"lat": g.get("startLat"), "lon": g.get("startLon")},
+        "end": {"lat": g.get("endLat"), "lon": g.get("endLon")},
+        "encoded_polyline": g.get("encodedSamples"),
+        "encoded_levels": g.get("encodedLevels"),
+    }
+
 
 def _int_metric(value: Any) -> int | None:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -119,15 +219,37 @@ def list_activities(
     }
 
 
-def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> dict:
+def get_activity_detail(
+    activity_id: int,
+    fields: list[str] | None = None,
+    stream_metrics: list[str] | None = None,
+    stream_max_points: int = 300,
+) -> dict:
     """Get detailed metrics for a single activity by ID.
 
     Args:
         activity_id: The Garmin activity ID.
         fields: Optional list of extra data sections to include.
                 Supported values: "splits", "hrZones", "powerZones", "laps",
-                "weather", "gear", "typedSplits".
-                Omit to return the summary and training-load metrics only.
+                "weather", "gear", "typedSplits", "streams", "gps".
+                "streams" returns sampled high-frequency sensor samples as a
+                compact column table (Garmin's own maxchart sampling across the
+                full activity); "gps" returns the compact encoded route polyline
+                plus bounds and start/end points. Omit to return the summary and
+                training-load metrics only.
+        stream_metrics: Optional column subset for "streams". Friendly names:
+                timestamp_ms, elapsed_s, moving_s, duration_s, distance_m, lat,
+                lon, elevation_m, speed_mps, grade_adjusted_speed_mps,
+                vertical_speed_mps, heart_rate, power_w, accumulated_power,
+                cadence, run_cadence, fractional_cadence,
+                ground_contact_time_ms, ground_contact_balance_left_pct,
+                vertical_oscillation_cm, vertical_ratio_pct, stride_length_cm,
+                respiration, body_battery, stamina, available_stamina,
+                performance_condition. Defaults to elapsed_s, distance_m,
+                heart_rate, speed_mps, power_w, cadence, elevation_m.
+        stream_max_points: Target sample count for "streams" (clamped to
+                10..2000, default 300). Garmin samples the full activity down to
+                roughly this many points; totals are reported in total_points.
 
     The summary also carries running power and dynamics straight from
     `summaryDTO` (no extra request): `avg_power_watts` / `normalized_power_watts`
@@ -258,6 +380,27 @@ def get_activity_detail(activity_id: int, fields: list[str] | None = None) -> di
                 result["typed_splits"] = client.get_activity_typed_splits(str(activity_id))
             except Exception as e:
                 result["typed_splits"] = {"error": str(e)}
+        if "streams" in requested:
+            requested_metrics = list(stream_metrics) if stream_metrics else list(_DEFAULT_STREAM_METRICS)
+            unknown = [name for name in requested_metrics if name not in _STREAM_METRICS]
+            if unknown:
+                result["streams"] = {
+                    "error": f"Unknown stream_metrics: {', '.join(unknown)}.",
+                    "supported_metrics": sorted(_STREAM_METRICS),
+                }
+            else:
+                points = max(10, min(2000, stream_max_points))
+                try:
+                    raw_streams = client.get_activity_details(str(activity_id), maxchart=points, maxpoly=0)
+                except Exception as e:
+                    result["streams"] = {"error": str(e)}
+                else:
+                    result["streams"] = _streams_summary(raw_streams, requested_metrics, points)
+        if "gps" in requested:
+            try:
+                result["gps"] = _gps_summary(client.get_activity_polyline(str(activity_id)))
+            except Exception as e:
+                result["gps"] = {"error": str(e)}
 
     return result
 
