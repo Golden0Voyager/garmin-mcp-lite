@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from garmin_mcp_lite.client import get_client
 from garmin_mcp_lite.tools._common import account_today, as_dict, as_list, get_first
+from garmin_mcp_lite.tools.hrv import summarize_hrv
 
 
 def _stage_minutes(sleep: dict, minutes_key: str, seconds_key: str) -> int | None:
@@ -34,7 +35,7 @@ def get_health_data(
         metric: The health metric to retrieve. Options:
                 - "sleep"        : Sleep duration, stages, score, overnight HRV,
                                    SpO2, respiration, stress and restlessness.
-                - "hrv"          : HRV status, weekly average, and last-night reading.
+                - "hrv"          : HRV status, weekly and last-night averages, baseline, feedback, training guidance and readings count.
                 - "stress"       : Average and peak stress levels.
                 - "body_battery" : Body battery charge/drain and current level.
                 - "spo2"         : Blood oxygen saturation (average, lowest, latest).
@@ -225,6 +226,30 @@ def get_acclimation(date: str | None = None, days: int = 7) -> dict:
     return result
 
 
+def _hrv_health(data: Any, date: str) -> dict[str, Any]:
+    """Shape the shared HRV summary for `garmin_health(metric="hrv")`."""
+    summary = summarize_hrv(data, date)
+    if summary.get("status") == "NO_DATA":
+        return {
+            "date": summary.get("date", date),
+            "status": "NO_DATA",
+            "weekly_avg": None,
+            "last_night_avg": None,
+            "message": summary.get("message"),
+        }
+    return {
+        "date": summary["date"],
+        "status": summary["status"],
+        "weekly_avg": summary["weekly_avg_ms"],
+        "last_night_avg": summary["last_night_avg_ms"],
+        "last_night_5min_high_ms": summary["last_night_5min_high_ms"],
+        "baseline": summary["baseline"],
+        "feedback_phrase": summary["feedback_phrase"],
+        "training_guidance": summary["training_guidance"],
+        "readings_sample_count": summary["readings_sample_count"],
+    }
+
+
 def _health_for_day(client: Any, metric: str, date: str) -> dict[str, Any]:
 
     # Annotated: the initial {"date": str} alone would infer dict[str, str], but every
@@ -325,14 +350,7 @@ def _health_for_day(client: Any, metric: str, date: str) -> dict[str, Any]:
 
     if metric in ("hrv", "all"):
         try:
-            hrv_raw = client.get_hrv_data(date)
-            # HRV 数据通常在 hrvSummary 中
-            hrv = as_dict(as_dict(hrv_raw).get("hrvSummary"))
-            result["hrv"] = {
-                "weekly_avg": get_first(hrv, "weeklyAvg", "weekly_avg"),
-                "last_night_avg": get_first(hrv, "lastNightAvg", "last_night"),
-                "status": get_first(hrv, "status", "hrvStatus"),
-            }
+            result["hrv"] = _hrv_health(client.get_hrv_data(date), date)
         except Exception as e:
             result["hrv"] = {"error": str(e)}
 
