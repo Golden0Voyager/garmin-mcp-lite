@@ -979,7 +979,7 @@ def update_workout(
         return {
             "error": f"Failed to read workout {wid} before updating: {e}",
             "workout_id": wid,
-            "hint": "workout_id is the template id, not schedule_id; find it with garmin_scheduled_workouts or garmin_training_plan.",
+            "hint": "workout_id is the template id, not schedule_id; find it with garmin_scheduled_workouts.",
         }
 
     resolved_name = str(name).strip() if name is not None else str(existing.get("workoutName") or "")
@@ -1077,10 +1077,10 @@ def delete_workout(
     delete the workout template from the library, or both.
 
     Args:
-        workout_id: Workout template ID (from garmin_training_plan or schedule response).
+        workout_id: Workout template ID (from garmin_scheduled_workouts or schedule response).
         schedule_id: The `workoutScheduleId` returned by
             garmin_schedule_running_workout / garmin_schedule_cycling_workout.
-            This is not the calendar entry id that garmin_training_plan reports
+            This is not the calendar entry id that garmin_scheduled_workouts reports
             as `calendar_item_id`; Garmin answers 404 for that one. An id read
             back earlier can also be rejected after Garmin reindexes, in which
             case re-read with garmin_scheduled_workouts and retry.

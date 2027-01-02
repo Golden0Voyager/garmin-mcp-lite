@@ -157,14 +157,6 @@ class TestHrTrendFallback:
         assert result["latest"]["value"] == 55
 
 
-class TestTrainingListCalendarItems:
-    def test_calendar_items_as_list(self, patch_edge: None) -> None:
-        from garmin_mcp_lite.tools.training import get_training_plan
-
-        result = get_training_plan(date="2026-06-20")
-        assert result["has_workout"] is True
-
-
 class TestActivitiesOptionalFieldsErrors:
     def test_optional_errors_return_error_dicts(self, patch_edge: None) -> None:
         from garmin_mcp_lite.tools.activities import get_activity_detail

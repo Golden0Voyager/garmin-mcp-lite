@@ -18,6 +18,7 @@ def _error_client() -> MagicMock:
     m.get_intensity_minutes_data.side_effect = Exception("API error")
     m.get_user_summary.side_effect = Exception("API error")
     m.get_scheduled_workouts.side_effect = Exception("API error")
+    m.get_scheduled_workouts_by_period.side_effect = Exception("API error")
     m.get_training_status.side_effect = Exception("API error")
     m.get_training_readiness.side_effect = Exception("API error")
     m.get_training_plans.side_effect = Exception("API error")
@@ -146,11 +147,11 @@ class TestEventsErrors:
 
 
 class TestTrainingErrors:
-    def test_training_plan_handles_error(self, patch_error: None) -> None:
-        from garmin_mcp_lite.tools.training import get_training_plan
+    def test_scheduled_workouts_handles_error(self, patch_error: None) -> None:
+        from garmin_mcp_lite.tools.training import list_scheduled_workouts
 
-        result = get_training_plan(date="2026-06-19")
-        assert result["has_workout"] is False
+        result = list_scheduled_workouts(days=1, start="2026-06-19")
+        assert result == {"error": "API error"}
 
 
 class TestRacePredictionErrors:

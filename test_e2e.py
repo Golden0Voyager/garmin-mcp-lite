@@ -46,12 +46,13 @@ def check_activity_detail() -> None:
     print(f"  活动: {detail['name']} | {detail['distance_km']}km | {detail['duration_min']}min")
 
 
-def check_training_plan() -> None:
-    from garmin_mcp_lite.tools.training import get_training_plan
+def check_scheduled_workouts() -> None:
+    from garmin_mcp_lite.tools.training import list_scheduled_workouts
 
-    result = get_training_plan()
-    if result["has_workout"]:
-        print(f"  今日课表: {result['name']} | {result['sport']} | {result['duration_min']}min")
+    result = list_scheduled_workouts(days=1)
+    if result["count"]:
+        first = result["workouts"][0]
+        print(f"  今日课表: {first['name']} | {first['sport']} | {first['duration_min']}min")
     else:
         print("  今日无课表")
 
@@ -270,7 +271,7 @@ _STEPS = [
     ("登录", check_login),
     ("garmin_activities", check_activities),
     ("garmin_activity_detail", check_activity_detail),
-    ("garmin_training_plan", check_training_plan),
+    ("garmin_scheduled_workouts", check_scheduled_workouts),
     ("garmin_training_status", check_training_status),
     ("garmin_health", check_health),
     ("garmin_gear", check_gear),

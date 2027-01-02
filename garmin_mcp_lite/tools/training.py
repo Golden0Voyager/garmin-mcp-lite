@@ -27,17 +27,6 @@ _SCHEDULE_ID_NOTE = (
     "calendar_item_id is the calendar's own entry id and cannot unschedule."
 )
 
-_PLAN_ENTRY_FIELDS = (
-    "workout_id",
-    "schedule_id",
-    "calendar_item_id",
-    "name",
-    "sport",
-    "duration_min",
-    "description",
-    "target",
-)
-
 
 def _is_workout_item(item: dict) -> bool:
     """The calendar also carries notes and goal markers; keep workouts only."""
@@ -45,104 +34,6 @@ def _is_workout_item(item: dict) -> bool:
     return not item_type or any(
         part in item_type for part in ("workout", "training", "schedule")
     )
-
-
-def _fill_schedule_ids(client: Any, day: str, workouts: list[dict]) -> None:
-    """Attach the ids the schedule service needs when the calendar omits them.
-
-    The monthly calendar leaves `workoutScheduleId` empty on every entry, while
-    `garmin_delete_workout` needs exactly that id. One same-call request to the
-    schedule service supplies it, matched on `workoutId`.
-
-    Matching is only trusted when it is unambiguous: the same template scheduled
-    twice on one day yields two ids for one `workoutId`, and guessing which entry
-    owns which would hand back an id that answers 404. Those stay null.
-    """
-    if not any(workout["schedule_id"] is None for workout in workouts):
-        return
-    try:
-        rows = client.get_scheduled_workouts_by_period(day, day)
-    except Exception:  # the calendar entry stays usable without the id
-        return
-
-    by_workout_id: dict[Any, set[Any]] = {}
-    for row in as_list(rows):
-        if not isinstance(row, dict):
-            continue
-        fields = schedule_row_fields(row)
-        if fields["schedule_id"] and fields["workout_id"]:
-            by_workout_id.setdefault(fields["workout_id"], set()).add(fields["schedule_id"])
-
-    for workout in workouts:
-        candidates = by_workout_id.get(workout["workout_id"], set())
-        if workout["schedule_id"] is None and len(candidates) == 1:
-            workout["schedule_id"] = next(iter(candidates))
-
-
-def get_training_plan(date: str | None = None) -> dict:
-    """Get every workout scheduled on a specific date.
-
-    The top-level fields describe the first workout of the day; `workouts` holds
-    all of them, since a day can carry two sessions.
-
-    `schedule_id` is the id `garmin_delete_workout` accepts. The monthly calendar
-    does not carry it, so one extra request to the schedule service fills it in;
-    when that fails it is null and `schedule_id_note` says why.
-
-    Args:
-        date: Date in YYYY-MM-DD format. Defaults to today.
-    """
-    client = get_client()
-    if not date:
-        date = account_today(client)
-
-    # get_scheduled_workouts requires year and month parameters
-    year, month = int(date[:4]), int(date[5:7])
-    try:
-        calendar_resp = client.get_scheduled_workouts(year, month)
-    except Exception as e:
-        return {
-            "date": date,
-            "has_workout": False,
-            "message": f"Failed to fetch training plan: {e}",
-        }
-
-    # The monthly endpoint wraps its rows in `calendarItems`; a bare list is
-    # accepted too so the shape of the installed client does not matter.
-    items = (
-        as_list(calendar_resp.get("calendarItems"))
-        if isinstance(calendar_resp, dict)
-        else as_list(calendar_resp)
-    )
-
-    workouts = [
-        _scheduled_item(client, item)
-        for item in items
-        if isinstance(item, dict)
-        and str(item.get("date") or "").startswith(date)
-        and _is_workout_item(item)
-    ]
-
-    if not workouts:
-        return {
-            "date": date,
-            "has_workout": False,
-            "message": "No training planned for this date.",
-        }
-
-    _fill_schedule_ids(client, date, workouts)
-
-    first = workouts[0]
-    result = {
-        "date": date,
-        "has_workout": True,
-        "count": len(workouts),
-        **{field: first[field] for field in _PLAN_ENTRY_FIELDS},
-        "workouts": workouts,
-    }
-    if first["schedule_id"] is None:
-        result["schedule_id_note"] = _SCHEDULE_ID_NOTE
-    return result
 
 
 def _scheduled_item(client: Any, item: dict) -> dict:
@@ -193,20 +84,18 @@ def _scheduled_item(client: Any, item: dict) -> dict:
 def list_scheduled_workouts(days: int = 14, start: str | None = None) -> dict:
     """List the workouts already on the Garmin calendar for a date window.
 
-    `garmin_schedule_running_workout` and `garmin_schedule_cycling_workout` can
-    put a workout on the calendar, but nothing read it back — so a session could
-    neither confirm what was scheduled nor avoid adding a duplicate. Use
-    `garmin_training_plan` for a single day; this covers a window.
+    The read side of the schedule tools: confirm what a schedule call landed,
+    inspect one day with `start=YYYY-MM-DD, days=1`, or cover a window (default
+    14 days from the account's today). `days` below 1 is treated as 1. Returns
+    `{start, end, count, workouts}`, each workout carrying its date, ids, name,
+    sport, duration, description and step targets.
 
-    `days` is the window length (default 14; values below 1 are treated as 1)
-    and `start` its first day (YYYY-MM-DD, default:
-    the account's today). Each workout carries the plan step targets in the same
-    shape `garmin_training_plan` returns.
-
-    Treat `schedule_id` as valid only for the call that returned it: Garmin
-    reindexes its schedule between queries, and an id saved from an earlier read
-    can be rejected. `calendar_item_id` is the calendar's own entry id and cannot
-    unschedule anything.
+    `schedule_id` is the id `garmin_delete_workout` accepts; it is null when
+    Garmin reported none and `schedule_id_note` explains why. Treat it as valid
+    only for the call that returned it: Garmin reindexes its schedule between
+    queries, and an id saved from an earlier read can be rejected.
+    `calendar_item_id` is the calendar's own entry id and cannot unschedule
+    anything.
     """
     client = get_client()
     first = start or account_today(client)
