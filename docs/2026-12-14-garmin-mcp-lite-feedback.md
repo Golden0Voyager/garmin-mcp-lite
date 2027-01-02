@@ -5,7 +5,7 @@
 > **范围声明**：本文**只收录工具侧缺陷与接口设计问题**。手表未及时同步导致的晨间空值（sleep/HRV 为 null、Activities 计数 0、Readiness 滞后一天）属于使用时序问题，已按要求排除，不列入。
 > **结论先行**：读数据通路（`activities` / `activity_detail` / `health` / `training_status`）基本可靠，硬错误率极低；问题集中在**写排课通路的 id 语义**与 `training_plan` 的单条截断。
 >
-> **修复状态（2026-12-14 复核 v0.1.14；2026-12-28 复核 v0.1.16 补 F-08 / F-09；2027-01-01 复核 v0.1.18 / PR #60）**：**F-01 ~ F-08、F-10、F-11 已修复**（其中 F-03/F-11 于 0.1.18 闭环；F-06/F-07/F-10 经代码与测试核实自 v0.1.13 起已修复）；**F-09 部分支持**（`garmin_health` 支持 `days=1..14` 窗口，任意起止日期范围仍未支持）。F-03 的 `replace=true` 与 `garmin_update_workout` 已于 2027-01-01 在空闲日期 `2027-03-15` 完成**真机写验收并自清理无残留**（见 F-03 证据）。原始记录保留在下方各条内，已修复条目追加"修复证据"，便于对照修复前后行为。
+> **修复状态（2026-12-14 复核 v0.1.14；2026-12-28 复核 v0.1.16 补 F-08 / F-09；2027-01-01 复核 v0.1.18 / PR #60；2027-01-02 复核 0.1.20 补 F-09 / F-15 / F-18）**：**F-01 ~ F-09、F-10、F-11、F-15、F-18 已修复**（其中 F-03/F-11 于 0.1.18 闭环；F-06/F-07/F-10 经代码与测试核实自 v0.1.13 起已修复；F-09 的起止日期范围与晨间综合汇总、F-15 热/海拔适应、F-18 按活动负荷明细已于 0.1.20 接入）。F-03 的 `replace=true` 与 `garmin_update_workout` 已于 2027-01-01 在空闲日期 `2027-03-15` 完成**真机写验收并自清理无残留**（见 F-03 证据）。原始记录保留在下方各条内，已修复条目追加"修复证据"，便于对照修复前后行为。
 >
 > **能力缺口（2027-01-01 基于 v0.1.17 的 40 个工具追加 F-11 ~ F-24；最新状态见下方总览表）**：主表 Forerunner 955（deviceId `3466727136`）支持、但当时 40 个 MCP 工具未暴露的 Garmin Connect 数据/写能力，详见文末「能力缺口」章节。与 F-01 ~ F-10（既有工具缺陷）不同，它们是**新增功能候选**（F-11 已在 0.1.18 接入、F-19 部分支持）。
 
@@ -102,9 +102,11 @@
 - **修复建议**：透传 Garmin 活动对象已有的 gear id 字段，并在工具内用 gear 列表解析出鞋名一起返回。
 - **验收**：单次活动详情即可回答"这堂课穿的哪双鞋、跑了多少"。
 
-## F-09【P3】健康类工具粒度碎、无日期范围 —— 🟡 部分支持（v0.1.16）
+## F-09【P3】健康类工具粒度碎、无日期范围 —— ✅ 已修复（v0.1.20）
 
-> **进展（2026-12-28 复核 v0.1.16）**：`garmin_health` 已支持 `days` 参数（1–14 天窗口，结束日期为 `date` 或账号时区的今天），7 天晨间指标可一次取回；**任意起止日期范围（start/end）仍未支持**，也未提供把睡眠+HRV+Readiness+恢复时间合并返回的晨间综合工具。
+> **修复证据（2027-01-02，0.1.20）**：`garmin_health` 新增成对参数 `start_date` / `end_date`（闭区间，上限 31 天，固定返回 `{"start", "end", "count", "days": [...]}` 窗口），保留原 `date` + `days=1..14`；新增 `garmin_morning_status` 一次返回睡眠+HRV+训练准备度（含恢复时间）+静息心率+身体电量，各区块独立容错；真机 `2027-01-02` 只读实测返回睡眠 87 分、HRV BALANCED、准备度 77 与恢复 4.1h（约 1.3KB）。
+
+> **进展（2026-12-28 复核 v0.1.16）**：`garmin_health` 已支持 `days` 参数（1–14 天窗口，结束日期为 `date` 或账号时区的今天），7 天晨间指标可一次取回；当时任意起止日期范围（start/end）与晨间综合工具尚未支持，已在 0.1.20 补齐。
 
 - **模块**：`garmin_health` / `garmin_hrv_status` / `garmin_training_status`
 - **现象**：晨间判读要拼 3~5 次串行调用（sleep、hrv、resthr 分开，`training_plan` 4 天约 10 秒）。无按日期范围的健康批量查询，只能逐日逐指标循环（实际用量：health 33 次、hrv_status 13 次、training_status 14 次）。
@@ -139,7 +141,7 @@
 
 1. ~~先修 F-01 + F-02（读侧 id 与全量返回）——它们是所有排课改动验收的前提~~ → **已于 v0.1.14 完成**；
 2. ~~再修 F-03 + F-04（排课冲突与删除时序），并把 F-05 的约束写进文档~~ → **F-04/F-05 已于 v0.1.14 完成；F-03 已于 0.1.18 以 `replace=true` 闭环（`conflicts` 提示早在 v0.1.13 已有）**；
-3. ~~F-06、F-07、F-10 体验项~~ → **经核实均自 v0.1.13 已实现，本次回填状态**；F-11（跑步动态/功率）已于 0.1.18 完成。剩余跑步相关候选为 F-09 起止日期范围、F-12 逐秒流/GPS、F-13 FIT/GPX 导出、F-15 热适应与 F-18 按活动负荷明细。
+3. ~~F-06、F-07、F-10 体验项~~ → **经核实均自 v0.1.13 已实现，本次回填状态**；F-11（跑步动态/功率）已于 0.1.18 完成；F-09 起止日期范围与晨间汇总、F-12 逐秒流/GPS、F-15 热适应与 F-18 按活动负荷明细已于 0.1.20（PR #66/#67 及本批）补齐。剩余能力缺口候选为 F-13 FIT/GPX 导出、F-14 健康快照、F-16 SpO2 整夜序列、F-24 日内步数等。
 
 ## 状态总览（2027-01-01 更新）
 
@@ -153,16 +155,16 @@
 | F-06 | 数字字符串 id 被拒 | ✅ 已修复（v0.1.13 起，2027-01-01 核实） |
 | F-07 | gear 字段名无文档 | ✅ 已修复（v0.1.13 起，2027-01-01 核实） |
 | F-08 | activity_detail 不透传鞋字段 | ✅ 已修复 (v0.1.13 起，v0.1.16 实测) |
-| F-09 | 健康类工具粒度碎 | 🟡 部分支持 (v0.1.16，`garmin_health` 支持 `days=1..14`) |
+| F-09 | 健康类工具粒度碎 | ✅ 已修复（v0.1.20，`start_date`/`end_date` 任意范围 + `garmin_morning_status` 晨间汇总） |
 | F-10 | 错误信息不可操作 | ✅ 已修复（v0.1.13 起，v0.1.18 增强） |
 | F-11 | 活动摘要丢跑步动态与跑步功率 | ✅ 已接入 (0.1.18，PR #60，真机只读实测通过) |
 | F-12 | 无活动逐秒流 / GPS 轨迹 | ⬜ 未接入 (v0.1.17) |
 | F-13 | 无 FIT / GPX 原文件导出 | ⬜ 未接入 (v0.1.17) |
 | F-14 | 无健康快照（Health Snapshot） | ⬜ 未接入 (v0.1.17) |
-| F-15 | 无热 / 高海拔适应指标 | ⬜ 未接入 (v0.1.17) |
+| F-15 | 无热 / 高海拔适应指标 | ✅ 已接入（0.1.20，`garmin_acclimation`，真机只读实测通过） |
 | F-16 | 无 SpO₂ 整夜序列 / 高原适应数据 | ⬜ 未接入 (v0.1.17) |
 | F-17 | 无设备闹钟与设置读取 | ⬜ 未接入 (v0.1.17) |
-| F-18 | 无按活动拆分的训练负荷明细 | ⬜ 未接入 (v0.1.17) |
+| F-18 | 无按活动拆分的训练负荷明细 | ✅ 已接入（0.1.20，`garmin_training_load_activities`，真机只读实测通过） |
 | F-19 | 排课仅覆盖跑步/骑行，无课表编辑/复制/直推手表 | 🟡 部分支持 (0.1.18 已支持跑步课原地编辑 `garmin_update_workout`；其他课型/复制/直推未接入) |
 | F-20 | 无课程（Course）读取/创建/导入 | ⬜ 未接入 (v0.1.17) |
 | F-21 | 无骑行功率曲线 | ⬜ 未接入 (v0.1.17) |
@@ -182,10 +184,10 @@
 | **F-12** | 活动逐秒流与 GPS 轨迹 | P2 | 955 记录完整逐秒流 | `get_activity_details()`、`get_activity_polyline()`、`get_activity_subsecond_details()` | 未接入；做步态/配速漂移/心率漂移复盘时只能借用 RQrun 数据 |
 | **F-13** | FIT / GPX 原文件导出 | P2 | 955 保存完整 FIT（含 GPS/功率/动态） | `download_activity(id, ActivityDownloadFormat.FIT / GPX)` | 未接入，无法导出原始文件供第三方工具分析 |
 | **F-14** | 健康快照（Health Snapshot） | P2 | 账号有实测记录：`2026-12-21`「健康快照 – 下午」（`activityUuid: 2719a8b8-…`） | `get_health_snapshots_range()`、`get_health_snapshot(date, snapshot_uuid)` | 未接入 |
-| **F-15** | 热适应 / 高海拔适应 | P2 | 实测 2027-01-01 返回真实值：`heatAcclimationDate="2026-12-31"`、`heatAcclimation`、`altitudeAcclimation=0` | `get_heat_altitude_acclimation(date)`、`get_acclimation_stats(start, end)` | 未接入（后者返回含 `overallSpo2Average` 与逐小时 SpO₂ 数组的区间统计） |
+| **F-15** | 热适应 / 高海拔适应 | **✅ 已接入（0.1.20）** | 实测 2027-01-01 返回真实值：`heatAcclimationDate="2026-12-31"`、`heatAcclimation`、`altitudeAcclimation=0`；2027-01-02 复核 `garmin_acclimation` 返回 750B（含 SpO2 7 日均值 93.0 与逐日均值） | `get_heat_altitude_acclimation(date)`、`get_acclimation_stats(start, end)` | `garmin_acclimation` 返回热/海拔适应最新快照（含趋势、起算日期、当前海拔）与精简 SpO2 区间汇总；默认 7 天、上限 30 天 |
 | **F-16** | SpO₂ 整夜序列 / 高原适应明细 | P3 | `get_spo2_acclimation_data("2027-01-01")` 返回 28 字段（含起止时间戳与整夜序列） | `get_spo2_acclimation_data(date)` | 未接入；`garmin_health` 的 `spo2` 仅有 `avg` / `min` / `latest` / `avg_7d` 四个汇总值 |
 | **F-17** | 手表闹钟与设备设置读取 | P3 | 实测 `get_device_alarms()` 返回 5 个闹钟（`alarmTime` 分钟数、`alarmMode`、`alarmSound` 等）；`get_device_settings(3466727136)` 返回 `allUnits="metric"`、`alarms` 等 | `get_device_alarms()`、`get_device_settings(device_id)` | `garmin_device` 只返回设备列表与固件信息 |
-| **F-18** | 按活动拆分的训练负荷明细 | P3 | `get_training_load_activities("2026-11-15", "2027-01-01")` 返回逐条 `activityId` / `trainingEffectLabel` / `activityTrainingLoad` / `startLocal` | `get_training_load_activities(start, end)` | 未接入；`garmin_training_load_trend` 只有按天聚合的负荷 |
+| **F-18** | 按活动拆分的训练负荷明细 | **✅ 已接入（0.1.20）** | `get_training_load_activities("2026-11-15", "2027-01-01")` 返回逐条 `activityId` / `trainingEffectLabel` / `activityTrainingLoad` / `startLocal`；2027-01-02 实测 7 天返回 9 项、总负荷 475.5 | `get_training_load_activities(start, end)` | `garmin_training_load_activities` 单次请求返回逐活动 `activity_id` / `start_local` / `training_load` / `training_effect_label`（优先服务端标签），按时间升序并附 `count` / `total_load`；支持 `days`（上限 90）与 `activity_type` 过滤 |
 | **F-19** | 其他课型的排课 + 课表编辑 / 复制 / 直接推表 | P2 | 955 支持游泳、力量、步行、徒步课型 | `upload_swimming_workout()`、`upload_strength_workout()`、`upload_hiking_workout()`、`upload_walking_workout()`、`update_workout()`、`copy_workout()`、`push_workout_to_device()` | MCP 仅有 `garmin_schedule_running_workout` 与 `garmin_schedule_cycling_workout`；**无课表编辑工具**（改一节已排课的距离只能删除后重建，例如 1-05 校准课）；不能复制已有课表或绕过日历直接推送到手表 |
 | **F-20** | 课程（Course）读取 / 创建 / 导入 | P3 | 955 支持路线导航与 ClimbPro（用户账号当前 `get_courses()` 为 `[]`） | `get_courses()`、`create_course()`、`import_course()`、`download_course()`、`delete_course()` | 工具集中没有任何 `course` 工具 |
 | **F-21** | 骑行功率曲线 | P3 | 955 支持骑行功率（`get_power_curve` 限定 `sport` 为 `cycling` / `rowing`，传 `running` 返回 HTTP 400 `Invalid activity type`） | `get_power_curve(start, end, sport="cycling")` | 未接入；`garmin_cycling_power` 只返回 FTP |
