@@ -447,7 +447,7 @@ python test_e2e.py
 
 ## Changelog
 
-### 0.2.0
+### 0.1.21
 - **Breaking**: removed `garmin_training_plan`; use `garmin_scheduled_workouts(start="YYYY-MM-DD", days=1)`. Its response is the uniform window shape `{start, end, count, workouts}` (the first session is `workouts[0]`, not duplicated at the top level) and reads the period endpoint directly, which also supplies `schedule_id` without an extra lookup.
 - **Breaking**: removed `garmin_hrv_status`; use `garmin_health(metric="hrv", date=...)`. Its `hrv` block now also returns `last_night_5min_high_ms`, `baseline` (`balanced_low` / `balanced_upper` / `range_ms`), `feedback_phrase`, `training_guidance` and `readings_sample_count`; `garmin_morning_status` carries the same enriched block.
 - Total tools: 43 (30 read / 13 write). Merges are limited to these two duplicate entry points; the remaining tools stay separate.

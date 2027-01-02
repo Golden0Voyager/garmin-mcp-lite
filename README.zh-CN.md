@@ -434,7 +434,7 @@ python test_e2e.py
 
 ## 变更记录
 
-### 0.2.0
+### 0.1.21
 - **破坏性变更**：移除 `garmin_training_plan`，改用 `garmin_scheduled_workouts(start="YYYY-MM-DD", days=1)`。返回统一为窗口结构 `{start, end, count, workouts}`（第一堂课在 `workouts[0]`，不再同时平铺到顶层），并直接读取 period 端点，无需额外查询即可拿到 `schedule_id`。
 - **破坏性变更**：移除 `garmin_hrv_status`，改用 `garmin_health(metric="hrv", date=...)`。其 `hrv` 区块新增 `last_night_5min_high_ms`、`baseline`（`balanced_low` / `balanced_upper` / `range_ms`）、`feedback_phrase`、`training_guidance` 与 `readings_sample_count`；`garmin_morning_status` 也共享同一份增强后的数据。
 - 工具总数 43（30 只读 / 13 写入）。本次只合并这两组重复入口，其余工具保持独立。
