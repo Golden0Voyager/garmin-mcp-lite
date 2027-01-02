@@ -316,10 +316,10 @@ class TestActivityStreams:
 
         result = get_activity_detail(12345, fields=["streams"])
 
-        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=300, maxpoly=0)
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=1800, maxpoly=0)
         streams = result["streams"]
         assert streams["source"] == "get_activity_details"
-        assert streams["requested_points"] == 300
+        assert streams["requested_points"] == 1800
         assert streams["returned_points"] == 2
         assert streams["total_points"] == 11552
         assert streams["sampled"] is True
@@ -353,7 +353,106 @@ class TestActivityStreams:
 
         mock_get_client.get_activity_details.reset_mock()
         get_activity_detail(12345, fields=["streams"], stream_max_points=99999)
-        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=2000, maxpoly=0)
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=20000, maxpoly=0)
+
+    def test_window_fetches_full_resolution_and_filters_seconds(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.return_value = {
+            "totalMetricsCount": 6,
+            "metricDescriptors": [
+                {"metricsIndex": 0, "key": "sumElapsedDuration"},
+                {"metricsIndex": 1, "key": "directHeartRate"},
+            ],
+            "activityDetailMetrics": [
+                {"metrics": [0.0, 120.0]},
+                {"metrics": [5.0, 130.0]},
+                {"metrics": [10.0, 140.0]},
+                {"metrics": [15.0, 145.0]},
+                {"metrics": [20.0, 150.0]},
+                {"metrics": [25.0, 155.0]},
+                {"metrics": [None, 160.0]},
+                {"metrics": [12.0, None]},
+            ],
+        }
+
+        result = get_activity_detail(
+            12345,
+            fields=["streams"],
+            stream_metrics=["elapsed_s", "heart_rate"],
+            stream_start_s=10,
+            stream_end_s=20,
+        )
+
+        # conftest summary duration=1860: window requests duration+120 points so 1s is preserved.
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=1980, maxpoly=0)
+        streams = result["streams"]
+        assert streams["requested_points"] == 1980
+        assert streams["fetched_points"] == 8
+        assert streams["returned_points"] == 4
+        assert streams["sampled"] is False
+        assert streams["window"] == {"start_s": 10, "end_s": 20}
+        assert streams["rows"] == [[10, 140], [15, 145], [20, 150], [12, None]]
+
+    def test_window_accepts_single_bound(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.return_value = {
+            "totalMetricsCount": 3,
+            "metricDescriptors": [
+                {"metricsIndex": 0, "key": "sumElapsedDuration"},
+                {"metricsIndex": 1, "key": "directHeartRate"},
+            ],
+            "activityDetailMetrics": [
+                {"metrics": [0.0, 120.0]},
+                {"metrics": [10.0, 140.0]},
+                {"metrics": [20.0, 150.0]},
+            ],
+        }
+
+        result = get_activity_detail(
+            12345, fields=["streams"], stream_metrics=["elapsed_s", "heart_rate"], stream_end_s=10
+        )
+
+        streams = result["streams"]
+        assert streams["window"] == {"start_s": None, "end_s": 10}
+        assert streams["rows"] == [[0, 120], [10, 140]]
+
+    def test_window_rejects_reversed_bounds_before_request(self, mock_get_client) -> None:
+        result = get_activity_detail(12345, fields=["streams"], stream_start_s=20, stream_end_s=10)
+
+        mock_get_client.get_activity_details.assert_not_called()
+        assert "stream_start_s" in result["streams"]["error"]
+
+    def test_window_rejects_negative_bounds_before_request(self, mock_get_client) -> None:
+        result = get_activity_detail(12345, fields=["streams"], stream_start_s=-1)
+
+        mock_get_client.get_activity_details.assert_not_called()
+        assert "non-negative" in result["streams"]["error"]
+
+    def test_window_without_summary_duration_requests_max_points(self, mock_get_client) -> None:
+        mock_get_client.get_activity.return_value = {
+            "summaryDTO": {"duration": None},
+            "activityName": "No duration",
+            "activityTypeDTO": {"typeKey": "running"},
+        }
+        mock_get_client.get_activity_details.return_value = self._raw_streams()
+
+        result = get_activity_detail(
+            12345, fields=["streams"], stream_start_s=0, stream_end_s=10
+        )
+
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=20000, maxpoly=0)
+        assert result["streams"]["requested_points"] == 20000
+
+    def test_window_without_elapsed_metric_returns_error(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.return_value = {
+            "totalMetricsCount": 1,
+            "metricDescriptors": [{"metricsIndex": 0, "key": "directHeartRate"}],
+            "activityDetailMetrics": [{"metrics": [140.0]}],
+        }
+
+        result = get_activity_detail(
+            12345, fields=["streams"], stream_metrics=["heart_rate"], stream_start_s=0, stream_end_s=10
+        )
+
+        assert "elapsed" in result["streams"]["error"]
 
     def test_unknown_stream_metric_is_rejected_before_request(self, mock_get_client) -> None:
         result = get_activity_detail(12345, fields=["streams"], stream_metrics=["heart_rate", "bogus"])
