@@ -289,6 +289,144 @@ class TestSummaryExtras:
             assert result[key] is None
 
 
+class TestActivityStreams:
+    @staticmethod
+    def _raw_streams() -> dict:
+        return {
+            "totalMetricsCount": 11552,
+            "metricDescriptors": [
+                None,
+                {"metricsIndex": 6, "key": "directElevation"},
+                {"metricsIndex": 0, "key": "sumElapsedDuration"},
+                {"metricsIndex": 5, "key": "directDoubleCadence"},
+                {"metricsIndex": 2, "key": "directHeartRate"},
+                {"metricsIndex": 1, "key": "sumDistance"},
+                {"metricsIndex": 4, "key": "directPower"},
+                {"metricsIndex": 3, "key": "directSpeed"},
+                {"metricsIndex": 7, "key": "directLatitude"},
+            ],
+            "activityDetailMetrics": [
+                {"metrics": [0.2, 0.4, 148.4, 3.14159, 300.4, 176.4, 12.34, 22.8158229]},
+                {"metrics": [60.2, 1234.6, None, 2.999, 350.6, 180.0, None, 22.82]},
+            ],
+        }
+
+    def test_streams_return_default_columns_and_metadata(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.return_value = self._raw_streams()
+
+        result = get_activity_detail(12345, fields=["streams"])
+
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=300, maxpoly=0)
+        streams = result["streams"]
+        assert streams["source"] == "get_activity_details"
+        assert streams["requested_points"] == 300
+        assert streams["returned_points"] == 2
+        assert streams["total_points"] == 11552
+        assert streams["sampled"] is True
+        assert streams["metrics"] == [
+            "elapsed_s",
+            "distance_m",
+            "heart_rate",
+            "speed_mps",
+            "power_w",
+            "cadence",
+            "elevation_m",
+        ]
+        assert streams["rows"] == [
+            [0, 0, 148, 3.14, 300, 176, 12.3],
+            [60, 1235, None, 3.0, 351, 180, None],
+        ]
+        assert "missing_metrics" not in streams
+
+    def test_custom_metrics_and_point_clamps(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.return_value = self._raw_streams()
+
+        result = get_activity_detail(
+            12345, fields=["streams"], stream_metrics=["lat", "heart_rate"], stream_max_points=5
+        )
+
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=10, maxpoly=0)
+        streams = result["streams"]
+        assert streams["requested_points"] == 10
+        assert streams["metrics"] == ["lat", "heart_rate"]
+        assert streams["rows"] == [[22.815823, 148], [22.82, None]]
+
+        mock_get_client.get_activity_details.reset_mock()
+        get_activity_detail(12345, fields=["streams"], stream_max_points=99999)
+        mock_get_client.get_activity_details.assert_called_once_with("12345", maxchart=2000, maxpoly=0)
+
+    def test_unknown_stream_metric_is_rejected_before_request(self, mock_get_client) -> None:
+        result = get_activity_detail(12345, fields=["streams"], stream_metrics=["heart_rate", "bogus"])
+
+        mock_get_client.get_activity_details.assert_not_called()
+        assert "bogus" in result["streams"]["error"]
+        assert "heart_rate" in result["streams"]["supported_metrics"]
+
+    def test_unavailable_metric_is_reported_not_silently_zero_filled(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.return_value = {
+            "totalMetricsCount": 2,
+            "metricDescriptors": [{"metricsIndex": 0, "key": "directHeartRate"}],
+            "activityDetailMetrics": [{"metrics": [148.4]}, {"metrics": [150.6]}],
+        }
+
+        result = get_activity_detail(12345, fields=["streams"], stream_metrics=["heart_rate", "power_w"])
+
+        streams = result["streams"]
+        assert streams["metrics"] == ["heart_rate"]
+        assert streams["missing_metrics"] == ["power_w"]
+        assert streams["rows"] == [[148], [151]]
+        assert streams["sampled"] is False
+
+    def test_stream_upstream_error_is_isolated(self, mock_get_client) -> None:
+        mock_get_client.get_activity_details.side_effect = RuntimeError("streams down")
+
+        result = get_activity_detail(12345, fields=["streams"])
+
+        assert result["streams"] == {"error": "streams down"}
+
+    def test_gps_returns_compact_encoded_polyline(self, mock_get_client) -> None:
+        mock_get_client.get_activity_polyline.return_value = {
+            "gPolyline": {
+                "numberOfPoints": 1100,
+                "activityId": 12345,
+                "encodedSamples": "abc",
+                "encodedLevels": "lvl",
+                "maxLat": 22.82,
+                "maxLon": 108.42,
+                "minLat": 22.75,
+                "minLon": 108.32,
+                "startLat": 22.8158229,
+                "startLon": 108.3280406,
+                "endLat": 22.7629189,
+                "endLon": 108.3899282,
+            }
+        }
+
+        result = get_activity_detail(12345, fields=["gps"])
+
+        mock_get_client.get_activity_polyline.assert_called_once_with("12345")
+        assert result["gps"] == {
+            "number_of_points": 1100,
+            "bounds": {
+                "min_lat": 22.75,
+                "min_lon": 108.32,
+                "max_lat": 22.82,
+                "max_lon": 108.42,
+            },
+            "start": {"lat": 22.8158229, "lon": 108.3280406},
+            "end": {"lat": 22.7629189, "lon": 108.3899282},
+            "encoded_polyline": "abc",
+            "encoded_levels": "lvl",
+        }
+
+    def test_gps_upstream_error_is_isolated(self, mock_get_client) -> None:
+        mock_get_client.get_activity_polyline.side_effect = RuntimeError("gps down")
+
+        result = get_activity_detail(12345, fields=["gps"])
+
+        assert result["gps"] == {"error": "gps down"}
+
+
 class TestPartialUpdate:
     def test_a_field_that_fails_is_named_not_silently_dropped(self, mock_get_client) -> None:
         # The name landed, the type did not: the caller has to know the account
