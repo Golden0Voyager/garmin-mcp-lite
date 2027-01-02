@@ -57,6 +57,26 @@ class TestGetHealthData:
         result = get_health_data(metric="hrv")
         assert result["hrv"]["weekly_avg"] == 52.3
         assert result["hrv"]["status"] == "BALANCED"
+        assert result["hrv"]["last_night_avg"] == 48.0
+        assert result["hrv"]["last_night_5min_high_ms"] == 64
+        assert result["hrv"]["baseline"] == {
+            "balanced_low": 50,
+            "balanced_upper": 66,
+            "range_ms": "50 - 66 ms",
+        }
+        assert result["hrv"]["feedback_phrase"] == "HRV_BALANCED"
+        assert "良好" in result["hrv"]["training_guidance"]
+        assert result["hrv"]["readings_sample_count"] == 1
+
+    def test_hrv_without_summary_explains_no_data(self, mock_get_client) -> None:
+        mock_get_client.get_hrv_data.return_value = {}
+
+        result = get_health_data(metric="hrv", date="2026-11-05")
+
+        assert result["hrv"]["status"] == "NO_DATA"
+        assert result["hrv"]["weekly_avg"] is None
+        assert result["hrv"]["last_night_avg"] is None
+        assert "No HRV summary" in result["hrv"]["message"]
 
     def test_returns_stress(self) -> None:
         result = get_health_data(metric="stress")
@@ -165,6 +185,8 @@ class TestMorningStatus:
         assert result["date"] == "2026-06-18"
         assert result["sleep"]["score"] == 78
         assert result["hrv"]["status"] == "BALANCED"
+        assert result["hrv"]["baseline"]["balanced_low"] == 50
+        assert "良好" in result["hrv"]["training_guidance"]
         assert result["body_battery"]["last_level"] == 65
         assert result["resting_hr"] == 45
         assert result["readiness"]["score"] == 85
