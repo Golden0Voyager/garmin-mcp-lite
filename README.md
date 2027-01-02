@@ -449,6 +449,14 @@ python test_e2e.py
 
 ## Changelog
 
+### 0.1.20
+- New: `garmin_activity_detail` passes through 34 additional `summaryDTO` fields at no extra API cost (running power/dynamics, moving and grade-adjusted pace, elevation loss, respiration, stamina, body-battery change, workout feel/RPE, intensity minutes and more).
+- New: `garmin_activity_detail` supports `fields=["streams"]` — sampled sensor time series as a column table (`metrics` + `rows`) with 27 mapped metrics and seven default running columns, `stream_max_points` default 1800 (clamped 10–20000) — and `fields=["gps"]` for a compact encoded route with point count, bounds and endpoints.
+- New: `stream_start_s` / `stream_end_s` select an inclusive elapsed-second window: Garmin is fetched at up to 1 Hz and rows are filtered locally (ignoring `stream_max_points`), adding `fetched_points` / `window` metadata; invalid or reversed windows are refused before any request.
+- New: `garmin_acclimation` (F-15) reports latest heat/altitude acclimation with trends and current altitude plus a compact SpO2 acclimation summary (`days` 1–30, default 7).
+- New: `garmin_training_load_activities` (F-18) breaks training load down per activity over `days` (default 7, capped at 90) with optional `activity_type`, returning oldest-first `activity_id` / `start_local` / `training_load` / `training_effect_label` plus `count` and `total_load`.
+- New: `garmin_health` (F-09) accepts explicit paired `start_date` / `end_date` (inclusive, capped at 31 days), and `garmin_morning_status` returns sleep, HRV, readiness, resting HR and body battery in one call. Total tools: 45 (32 read / 13 write).
+
 ### 0.1.19
 - Fix: `garmin_zones` lactate threshold pace was 10× too slow (`42:15`/km). Garmin's `/latestLactateThreshold` reports `speed` in cm/ms (×10 = m/s); the live 4:14/km value now comes back correctly.
 - New: `garmin_zones` for `sport="running"` also returns `power_zones` (`ftp_watts` and watt ranges), and `garmin_activity_detail` accepts `fields=["powerZones"]` (`power_zones` seconds and lower watt bounds per zone).

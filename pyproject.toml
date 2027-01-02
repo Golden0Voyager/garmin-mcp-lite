@@ -1,7 +1,7 @@
 [project]
 name = "garmin-mcp-lite"
-version = "0.1.19"
-description = "Token-frugal Garmin Connect MCP: 42 dense tools, a read-only mode, account-clock dates."
+version = "0.1.20"
+description = "Token-frugal Garmin Connect MCP: 45 dense tools, a read-only mode, account-clock dates."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"

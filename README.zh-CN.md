@@ -436,6 +436,14 @@ python test_e2e.py
 
 ## 变更记录
 
+### 0.1.20
+- 新增：`garmin_activity_detail` 不额外请求接口，直接透传 34 个 `summaryDTO` 字段（跑步功率/跑姿动态、运动与坡度修正配速、累计下降、呼吸率、体力、身体电量变化、`workout_feel`/`workout_rpe`、强度分钟等）。
+- 新增：`garmin_activity_detail` 支持 `fields=["streams"]`（采样传感器时序，列式 `metrics` + `rows`，27 项指标映射、默认 7 个跑步核心列；`stream_max_points` 默认 1800、限制 10–20000）与 `fields=["gps"]`（紧凑编码轨迹，附点数、边界与起终点）。
+- 新增：`stream_start_s` / `stream_end_s` 按 elapsed 秒选取闭区间时间窗：以最高约 1Hz 取回 Garmin 数据后本地筛选（忽略 `stream_max_points`），并返回 `fetched_points` / `window` 元数据；非法或倒置窗口在请求前拒绝。
+- 新增：`garmin_acclimation`（F-15）返回热适应与高海拔适应最新快照（含趋势、当前海拔）及精简 SpO2 适应汇总（`days` 1–30，默认 7）。
+- 新增：`garmin_training_load_activities`（F-18）按活动拆分训练负荷（`days` 默认 7、上限 90，可选 `activity_type` 过滤），按时间升序返回 `activity_id` / `start_local` / `training_load` / `training_effect_label`，附 `count` 与 `total_load`。
+- 新增：`garmin_health`（F-09）支持成对 `start_date` / `end_date` 闭区间（上限 31 天）；`garmin_morning_status` 一次调用返回睡眠、HRV、准备度、静息心率与身体电量。工具总数 45（32 只读 / 13 写入）。
+
 ### 0.1.19
 - 修复：`garmin_zones` 乳酸阈值配速慢 10 倍的问题（`42:15`/km）。Garmin `/latestLactateThreshold` 的 `speed` 单位为 cm/ms（乘 10 得 m/s），现已按真实值返回（实测 4:14/km）。
 - 新增：`garmin_zones` 在 `sport="running"` 下额外返回 `power_zones`（`ftp_watts` 与各功率区间瓦特范围）；`garmin_activity_detail` 的 `fields` 新增 `"powerZones"`（`power_zones` 各区间秒数与下限瓦特）。
