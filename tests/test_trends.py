@@ -10,6 +10,7 @@ import pytest
 from garmin_mcp_lite.tools.trends import (
     _window,
     performance_trend,
+    training_load_activities,
     training_load_trend,
 )
 
@@ -92,6 +93,82 @@ class TestTrainingLoadTrend:
     def test_an_impossible_window_is_an_error_payload(self, mock_get_client: MagicMock) -> None:
         assert "error" in training_load_trend(days=200)
         assert "error" in training_load_trend(end="30/06/2026")
+
+
+class TestTrainingLoadActivities:
+    def test_breaks_down_each_activity_with_normalized_fields(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_training_load_activities.return_value = [
+            {
+                "activityId": 2,
+                "startLocal": "2026-06-30T07:00:00",
+                "activityTrainingLoad": 62.377,
+                "trainingEffectLabel": "AEROBIC_BASE",
+                "trainingEffectLabelSrvrCalc": None,
+            },
+            {
+                "activityId": 1,
+                "startLocal": "2026-06-29T18:00:00",
+                "activityTrainingLoad": 53.0307,
+                "trainingEffectLabel": "ANAEROBIC_CAPACITY",
+                "trainingEffectLabelSrvrCalc": "SERVER_LABEL",
+            },
+            None,
+            {"activityId": 3, "startLocal": "2026-06-30T09:00:00"},
+        ]
+
+        result = training_load_activities(days=2, end="2026-06-30")
+
+        mock_get_client.get_training_load_activities.assert_called_once_with("2026-06-29", "2026-06-30")
+        assert result == {
+            "start": "2026-06-29",
+            "end": "2026-06-30",
+            "activity_type": None,
+            "count": 3,
+            "total_load": 115.4,
+            "activities": [
+                {
+                    "activity_id": 1,
+                    "start_local": "2026-06-29T18:00:00",
+                    "training_load": 53.0,
+                    "training_effect_label": "SERVER_LABEL",
+                },
+                {
+                    "activity_id": 2,
+                    "start_local": "2026-06-30T07:00:00",
+                    "training_load": 62.4,
+                    "training_effect_label": "AEROBIC_BASE",
+                },
+                {
+                    "activity_id": 3,
+                    "start_local": "2026-06-30T09:00:00",
+                    "training_load": None,
+                    "training_effect_label": None,
+                },
+            ],
+        }
+
+    def test_activity_type_filter_is_passed_through(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_training_load_activities.return_value = []
+
+        result = training_load_activities(days=1, end="2026-06-30", activity_type="running")
+
+        mock_get_client.get_training_load_activities.assert_called_once_with(
+            "2026-06-30", "2026-06-30", activitytype="running"
+        )
+        assert result["activity_type"] == "running"
+        assert result["count"] == 0
+        assert result["total_load"] == 0.0
+        assert result["activities"] == []
+
+    def test_upstream_error_is_returned(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_training_load_activities.side_effect = RuntimeError("loads down")
+
+        assert training_load_activities(days=2) == {"error": "loads down"}
+
+    def test_invalid_window_is_refused(self, mock_get_client: MagicMock) -> None:
+        assert "error" in training_load_activities(days=0)
+        assert "error" in training_load_activities(end="30/06/2026")
+        mock_get_client.get_training_load_activities.assert_not_called()
 
 
 class TestPerformanceTrend:
