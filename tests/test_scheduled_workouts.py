@@ -318,4 +318,3 @@ class TestEntries:
         assert workout["workout_id"] is None
         assert workout["name"] == "Rest day"
         assert workout["duration_min"] == 30
-
