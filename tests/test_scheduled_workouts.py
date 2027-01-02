@@ -143,3 +143,179 @@ class TestEntries:
         assert second["sport"] == "running"
         assert second["duration_min"] is None
         assert second["target"] == {"steps": []}
+    def test_single_day_window_reports_that_day(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "calendarDate": "2026-06-19",
+                "itemType": "workout",
+                "workoutScheduleId": 7001,
+                "workout": _detail(999, "Easy Recovery Run"),
+            }
+        ]
+
+        result = list_scheduled_workouts(days=1, start="2026-06-19")
+
+        assert result["start"] == "2026-06-19"
+        assert result["end"] == "2026-06-19"
+        assert result["count"] == 1
+        assert result["workouts"][0]["name"] == "Easy Recovery Run"
+        assert result["workouts"][0]["duration_min"] == 45
+        assert result["workouts"][0]["target"]["steps"][0]["min"] == 5.5
+
+    def test_an_empty_day_has_an_empty_workout_list(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.return_value = []
+
+        result = list_scheduled_workouts(days=1, start="2026-12-25")
+
+        assert result == {
+            "start": "2026-12-25",
+            "end": "2026-12-25",
+            "count": 0,
+            "workouts": [],
+        }
+
+    def test_every_workout_of_the_day_is_returned(self, mock_get_client: MagicMock) -> None:
+        # Two sessions on one day must both be listed, not collapsed into one.
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "calendarDate": "2026-12-15",
+                "itemType": "workout",
+                "workoutScheduleId": 11,
+                "workout": {"workoutId": 11, "workoutName": "Easy 7K", "sportType": {"sportTypeKey": "running"}},
+            },
+            {
+                "calendarDate": "2026-12-15",
+                "itemType": "workout",
+                "workoutScheduleId": 22,
+                "workout": {"workoutId": 22, "workoutName": "MP Primer", "sportType": {"sportTypeKey": "running"}},
+            },
+        ]
+
+        result = list_scheduled_workouts(days=1, start="2026-12-15")
+
+        assert result["count"] == 2
+        assert [w["workout_id"] for w in result["workouts"]] == [11, 22]
+        assert [w["schedule_id"] for w in result["workouts"]] == [11, 22]
+
+    def test_non_dict_workout_steps_are_ignored_and_targets_converted(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "calendarDate": "2026-12-04",
+                "itemType": "workout",
+                "id": 1844464288,
+                "workoutId": 1765464531,
+            }
+        ]
+        mock_get_client.get_workout_by_id.return_value = {
+            "workoutId": 1765464531,
+            "workoutName": "Mixed Zones",
+            "sportType": {"sportTypeKey": "running"},
+            "workoutSegments": [
+                {
+                    "workoutSteps": [
+                        None,
+                        {
+                            "stepOrder": 1,
+                            "targetType": {"workoutTargetTypeKey": "pace.zone"},
+                            "targetValueOne": 3.226,
+                            "targetValueTwo": 3.03,
+                        },
+                        {
+                            "stepOrder": 2,
+                            "targetType": {"workoutTargetTypeKey": "heart.rate.zone"},
+                            "targetValueOne": 60.0,
+                            "targetValueTwo": 138.0,
+                        },
+                        {
+                            "stepOrder": 3,
+                            "targetType": {"workoutTargetTypeKey": "heart.rate.zone"},
+                            "zoneNumber": 2,
+                        },
+                    ]
+                }
+            ],
+        }
+
+        result = list_scheduled_workouts(days=1, start="2026-12-04")
+        workout = result["workouts"][0]
+
+        assert workout["schedule_id"] is None
+        assert workout["calendar_item_id"] == 1844464288
+        assert "schedule_id_note" in result
+        steps = workout["target"]["steps"]
+        assert steps[0] == {
+            "step": 1,
+            "type": "pace.zone",
+            "min": 3.03,
+            "max": 3.226,
+            "unit": "m/s",
+            "pace_min": "5:10",
+            "pace_max": "5:30",
+        }
+        assert steps[1] == {
+            "step": 2,
+            "type": "heart.rate.zone",
+            "min": 60.0,
+            "max": 138.0,
+            "unit": "bpm",
+        }
+        assert steps[2]["zone"] == 2
+        assert steps[2]["unit"] == "zone"
+
+    def test_detail_fields_are_backfilled_from_the_calendar_item(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "calendarDate": "2026-06-20",
+                "itemType": "workout",
+                "workoutId": 7,
+                "title": "Easy Spin",
+                "sportTypeKey": "cycling",
+            }
+        ]
+        mock_get_client.get_workout_by_id.return_value = {"workoutId": 7}
+
+        result = list_scheduled_workouts(days=1, start="2026-06-20")
+
+        workout = result["workouts"][0]
+        assert workout["name"] == "Easy Spin"
+        assert workout["sport"] == "cycling"
+
+    def test_non_dict_detail_falls_back_to_the_calendar_item(
+        self, mock_get_client: MagicMock
+    ) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "calendarDate": "2026-06-20",
+                "itemType": "workout",
+                "workoutId": 7,
+                "title": "Spin",
+            }
+        ]
+        mock_get_client.get_workout_by_id.return_value = ["unexpected"]
+
+        result = list_scheduled_workouts(days=1, start="2026-06-20")
+
+        assert result["workouts"][0]["name"] == "Spin"
+
+    def test_item_without_workout_id_is_used_directly(self, mock_get_client: MagicMock) -> None:
+        mock_get_client.get_scheduled_workouts_by_period.return_value = [
+            {
+                "calendarDate": "2026-06-20",
+                "itemType": "schedule",
+                "title": "Rest day",
+                "estimatedDurationInSecs": 1800,
+            }
+        ]
+
+        result = list_scheduled_workouts(days=1, start="2026-06-20")
+
+        mock_get_client.get_workout_by_id.assert_not_called()
+        workout = result["workouts"][0]
+        assert workout["workout_id"] is None
+        assert workout["name"] == "Rest day"
+        assert workout["duration_min"] == 30
+
